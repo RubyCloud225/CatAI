@@ -1,6 +1,7 @@
 #include "catai/LlamaBackend.hpp"
 #include "catai/OllamaClient.hpp"
 #include "catai/Pacer.hpp"
+#include "catai/PatchGrammar.hpp"
 #include "catai/ReasoningBudget.hpp"
 #include <llama.h>
 #include "catai/AdaptiveControl.hpp"
@@ -24,6 +25,13 @@ LlamaBackend::LlamaBackend(std::string path,int rate):path_(std::move(path)),rat
 LlamaBackend::~LlamaBackend()=default;
 void LlamaBackend::unload(const Profile&){state_.reset();}
 InferenceResult LlamaBackend::generate(const Profile& p,const std::string& prompt,Cancel cancel) {
+    return generate_impl(p,prompt,std::move(cancel),GenerationMode::Conversational);
+}
+InferenceResult LlamaBackend::generate_patch(const Profile& p,const std::string& prompt,Cancel cancel) {
+    return generate_impl(p,prompt,std::move(cancel),GenerationMode::StructuredPatch);
+}
+InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& prompt,Cancel cancel,GenerationMode mode) {
+    const bool structured=mode==GenerationMode::StructuredPatch;
     using Clock=Pacer::Clock;
     auto check=[&]{if(cancel&&cancel())throw Cancelled();};
     auto ns=[](auto d){return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count();};
@@ -71,11 +79,23 @@ InferenceResult LlamaBackend::generate(const Profile& p,const std::string& promp
     auto wait=[&](Clock::time_point t){return Pacer(r.final_rate).wait(t,cancel);};
     // Bound prompt processing into small chunks, with a short idle interval between chunks.
     for(int i=0;i<n;i+=p.batch){checkpoint();auto t=Clock::now();if(llama_decode(ctx.get(),llama_batch_get_one(tokens.data()+i,std::min(p.batch,n-i)))!=0)throw std::runtime_error("Prompt decode failed");llama_synchronize(ctx.get());if(!wait(t))throw Cancelled();}
-    std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
-    if(!sampler)throw std::runtime_error("Cannot allocate sampler");
-    llama_sampler_chain_add(sampler.get(),llama_sampler_init_top_p(0.95f,1));
-    llama_sampler_chain_add(sampler.get(),llama_sampler_init_temp(static_cast<float>(p.temperature)));
-    llama_sampler_chain_add(sampler.get(),llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    using SamplerPtr=std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)>;
+    auto make_sampler=[&](bool constrained){
+        SamplerPtr chain(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
+        if(!chain)throw std::runtime_error("Cannot allocate sampler");
+        if(constrained){
+            auto* grammar=llama_sampler_init_grammar(vocab,patch_grammar,"root");
+            if(!grammar)throw std::runtime_error("Cannot initialise patch grammar");
+            llama_sampler_chain_add(chain.get(),grammar);
+        }
+        llama_sampler_chain_add(chain.get(),llama_sampler_init_top_p(0.95f,1));
+        llama_sampler_chain_add(chain.get(),llama_sampler_init_temp(static_cast<float>(p.temperature)));
+        llama_sampler_chain_add(chain.get(),llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        return chain;
+    };
+    auto sampler=make_sampler(false);
+    SamplerPtr answer_sampler(nullptr,llama_sampler_free);
+    if(structured)answer_sampler=make_sampler(true);
     auto eval=Clock::now(); std::string output; ThinkSplitter splitter([&](bool thinking,std::string_view text){if(stream_&&(!thinking||!direct))stream_(thinking,text);});
     if(direct){output="</think>\n";splitter.feed(output);}
     const int budget=generation_capacity(p,n);
@@ -98,12 +118,13 @@ InferenceResult LlamaBackend::generate(const Profile& p,const std::string& promp
         }
         if(!splitter.thinking()&&p.answer_tokens>=0&&r.answer_count>=p.answer_tokens){r.reason="answer_limit";break;}
         if(occupied>=p.context){r.reason="context_limit";break;}
-        auto t=Clock::now();auto token=llama_sampler_sample(sampler.get(),ctx.get(),-1);
+        auto t=Clock::now();auto* active=structured&&!splitter.thinking()?answer_sampler.get():sampler.get();auto token=llama_sampler_sample(active,ctx.get(),-1);
         if(llama_vocab_is_eog(vocab,token)){r.reason=splitter.thinking()?"reasoning_eos":"stop";break;}
         const bool was_thinking=splitter.thinking();
         const auto old_size=output.size();char piece[256];auto len=llama_token_to_piece(vocab,token,piece,sizeof(piece),0,true);
         if(len<0){std::vector<char> buf(static_cast<size_t>(-len));len=llama_token_to_piece(vocab,token,buf.data(),static_cast<int32_t>(buf.size()),0,true);if(len<0)throw std::runtime_error("Token conversion failed");output.append(buf.data(),len);}else output.append(piece,len);
         splitter.feed(std::string_view(output).substr(old_size));
+        if(structured&&was_thinking&&!splitter.thinking()&&!safe_patch_transition(output)){r.reason="unsafe_patch_transition";break;}
         ++r.tokens;if(was_thinking){++r.reasoning_count;if(policy.stagnation&&splitter.thinking()&&repetition.observe(token))stagnant=true;}else ++r.answer_count;
         if(r.tokens<budget&&occupied<p.context){if(llama_decode(ctx.get(),llama_batch_get_one(&token,1))!=0)throw std::runtime_error("Token decode failed");llama_synchronize(ctx.get());++occupied;}
         if(!wait(t))throw Cancelled();

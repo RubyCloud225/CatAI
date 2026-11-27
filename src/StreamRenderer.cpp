@@ -42,7 +42,7 @@ void StreamRenderer::feed(bool thinking,std::string_view s){
     if(!started_||thinking!=thinking_){
         if(started_){if(!pending_.empty()){line(pending_);pending_.clear();}if(partial_||!thinking_||show_)out_<<'\n';}
         thinking_=thinking;started_=true;partial_=false;
-        if(!thinking||show_)out_<<style(thinking?"Reasoning (model-generated, may contain errors)":"Cat AI >",thinking?Tone::Grey:Tone::Purple,color_)<<'\n';
+        if(!thinking||show_)out_<<style(thinking?"Reasoning (model-generated, may contain errors)":"CatAI — Model response (unverified)",thinking?Tone::Grey:Tone::Blue,color_)<<'\n';
     }
     if(thinking&&!show_)return;
     pending_+=s;

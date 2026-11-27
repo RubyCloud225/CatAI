@@ -108,3 +108,37 @@ Reasoning is displayed separately by default after inference completes; `--hide-
 ## P0-006B — launcher and preliminary acceptance tooling
 - `bash start.sh` launches the existing native direct backend with Balanced defaults, using local Ollama model metadata or `CATAI_GGUF` (absolute readable path). No builds, downloads or gateway startup.
 - `bash scripts/openshell_acceptance.sh catai-probe` extends the operator smoke probe with symlink/traversal write-denial checks. These may be denied by Unix permissions alone and are not proof of isolation. All capabilities remain locked; live Mac gateway, effective policy, readable canary, controlled network tests, host isolation, resource limits and failure-closed tests are outstanding.
+
+## P0-007A compact memory
+- [x] Bounded turn and byte retention; no raw reasoning
+- [x] Deterministic excerpts and context allowance
+- [x] Interactive memory controls and command reference
+- [x] Linux unit and mock HTTP history tests
+- [ ] Native GGUF recall and memory/thermal measurements
+- [x] Explicit opt-in compressed session save/load (P0-007B)
+
+## P0-007B compressed persistence
+- [x] Explicit owner-only compressed save/load, bounded decode, validation and command reference
+- [x] Linux regression 30/30; mock HTTP 9/9
+- [ ] Native build, recall and saved session restore
+- [ ] KV-cache optimisation and semantic relevance selection (separate work)
+
+## P0-008B — bounded discovery
+- [x] Path index and bounded tree/list search.
+- [x] Literal source search and line-range reads.
+- [x] Multi-excerpt context with shared byte ceiling.
+- [x] HEAD-only Git branch inspection.
+- [x] Linux regression and command-dispatch checks.
+- [ ] Native macOS regression and direct-GGUF context acceptance.
+- [ ] Working-tree changes inspection (deferred; no Git subprocess in this increment).
+- [ ] P0-008C OpenShell-enforced repository imports and remaining broker security tests.
+
+### P0-009C.1 correction controller
+- [x] Task, target and candidate lineage
+- [x] Snapshot-bound diagnostic feedback and stale-source rejection
+- [x] Two-attempt budget and repeated-source detection
+- [x] Operator-stepped correction command and reset/cancel
+- [x] Offline regression tests (Linux non-llama)
+- [ ] Native macOS build and interactive baseline verification
+- [ ] Live genuine model correction benchmark
+- [ ] P0-009C.2 orchestration and full security acceptance

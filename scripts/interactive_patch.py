@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Fixed operator-only bridge. Model text is data, never executable arguments."""
+import contextlib
+import io
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import openshell_patch as patch
+from openshell_import import ALLOWED, runner, transfer
+
+MAX_REQUEST = 128 * 1024
+MAX_MODEL = 16 * 1024
+MAX_SOURCE = 2048  # deliberately small for the current local context budget
+
+
+class ProposalRejected(ValueError):
+    """Untrusted model output rejected before any candidate transfer."""
+
+
+def fingerprint(snapshot, files, proposal):
+    return patch.digest(json.dumps([snapshot, sorted((k, patch.digest(v)) for k, v in files.items()), proposal],
+                                   sort_keys=True, ensure_ascii=True).encode())
+
+
+def handle(req, run=runner, upload=transfer):
+    if req.get('op') in ('verify-prepare','compile','test','verify'):
+        from interactive_verify import handle as verify_handle
+        return verify_handle(req)
+    op = req['op']; snapshot = req['snapshot']; target = req['target']
+    if target not in ALLOWED or not isinstance(snapshot, str) or not patch.SNAPSHOT.fullmatch(snapshot):
+        raise ValueError('Invalid snapshot or target')
+    if op not in ('prepare', 'repair-prepare', 'validate', 'apply'):
+        raise ValueError('Unknown operation')
+    files = patch.read_snapshot(snapshot, run)
+    original = files[target]
+    if len(original) > MAX_SOURCE:
+        raise ValueError('Source exceeds interactive proposal limit of 2048 bytes')
+    if op == 'repair-prepare' or req.get('source_token'):
+        # Match the exact verification snapshot, including the other source file.
+        from openshell_compile import ALLOWED as ordered
+        token = patch.digest(json.dumps([snapshot, [patch.digest(files[n]) for n in ordered]]).encode())
+        if (req.get('token') if op == 'repair-prepare' else req.get('source_token')) != token:
+            raise ValueError('Failed snapshot changed; re-verification required')
+    if op in ('prepare', 'repair-prepare'):
+        return {'original': original.decode(), 'message': 'Exact sandbox source retrieved; not an amendment'}
+    if not isinstance(req['original'], str) or req['original'].encode() != original:
+        raise ValueError('Stale source: prepare a fresh proposal')
+    try:
+        raw = req['model']
+        if not isinstance(raw, str) or len(raw.encode()) > MAX_MODEL:
+            raise ValueError('Model proposal exceeds limit')
+        model = json.loads(raw, object_pairs_hook=patch.unique_pairs)
+        if not isinstance(model, dict) or set(model) != {'replacement', 'explanation'}:
+            raise ValueError('Model must return exactly replacement and explanation as JSON')
+        proposal = dict(target=target, original_sha256=patch.digest(original), original=original.decode(), **model)
+        p, old, new = patch.parse(json.dumps(proposal).encode())
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        if op != "validate":
+            raise
+        raise ProposalRejected(str(exc)) from exc
+    patch.validate(p, old, files)
+    token = fingerprint(snapshot, files, p)
+    if op == 'validate':
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf): patch.review(p, old, new)
+        return {'review': buf.getvalue(), 'token': token, 'message': 'Schema and source verified; not compiled or tested'}
+    if req.get('token') != token:
+        raise ValueError('Reviewed snapshot or proposal changed; validate again')
+    if patch.read_snapshot(snapshot, run) != files:
+        raise ValueError('Snapshot changed during apply')
+    candidate = dict(files); candidate[target] = new
+    log = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(log):
+            dest = upload(candidate)
+    except Exception as exc:
+        raise RuntimeError("Candidate transfer failed; remote cleanup unverified. " + log.getvalue()[-500:]) from exc
+    if not isinstance(dest, str) or not patch.SNAPSHOT.fullmatch(dest):
+        raise ValueError('Unexpected candidate destination')
+    return {'message': 'Candidate uploaded and checksum-verified; not compiled or tested', 'candidate': dest}
+
+
+def main():
+    try:
+        if len(sys.argv) != 2: raise ValueError('Expected one private request file')
+        with open(sys.argv[1], 'rb') as f: raw = f.read(MAX_REQUEST+1)
+        if len(raw) > MAX_REQUEST: raise ValueError('Request too large')
+        req = json.loads(raw, object_pairs_hook=patch.unique_pairs)
+        result = handle(req)
+        print(json.dumps({'ok': True, **result}, ensure_ascii=True))
+        return 0
+    except ProposalRejected as e:
+        print(json.dumps({"ok": False, "message": str(e)[:1024], "kind": "proposal-rejected"}, ensure_ascii=True))
+        return 0
+    except Exception as e:
+        print(json.dumps({'ok': False, 'message': str(e)[:1024]}, ensure_ascii=True))
+        return 1
+
+if __name__ == '__main__': sys.exit(main())

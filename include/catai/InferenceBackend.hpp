@@ -2,6 +2,7 @@
 #include "catai/Profile.hpp"
 #include "catai/StreamRenderer.hpp"
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 namespace catai {
@@ -25,6 +26,7 @@ public:
     virtual bool set_rate(int) {return false;}
     virtual std::vector<std::string> models() = 0;
     virtual InferenceResult generate(const Profile&, const std::string&, Cancel = {}) = 0;
+    virtual InferenceResult generate_patch(const Profile&, const std::string&, Cancel = {}) {throw std::runtime_error("Structured amendments require the direct GGUF backend");}
     virtual void unload(const Profile&) = 0;
 protected: Stream stream_;
 };

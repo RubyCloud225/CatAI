@@ -16,7 +16,7 @@ CatAI is a lightweight C++20 terminal assistant designed to make capable local l
 - Coloured terminal diagnostics, separately displayed model-generated reasoning and performance statistics.
 - Cancellable single-request inference without a paid inference API.
 
-Interactive text sessions, live direct-backend reasoning and answer streaming, basic fenced-code highlighting and direct-model reuse are implemented in source. Native acceptance is pending. Ollama replies remain buffered; prompts are independent until conversation history is implemented. Repository tools and sandboxed execution remain planned.
+Interactive text sessions, live direct-backend reasoning and answer streaming, basic fenced-code highlighting and direct-model reuse are implemented in source. Native acceptance is pending. Ollama replies remain buffered; P0-007A retains compact conversation excerpts in RAM. Repository tools and sandboxed execution remain planned.
 
 ## Why CatAI?
 
@@ -88,7 +88,7 @@ Use `--rate 10` for a more conservative pacing target, `--hide-thinking` to hide
 bash scripts/run.sh --profile advanced-eco --gguf "$MODEL" --rate 15 --interactive
 ```
 
-Type a prompt and press Enter. `/help` lists local commands, `/thinking off` hides generated reasoning, `/rate 10` changes direct pacing, `/unload` releases cached model weights, `/security` displays the current restrictions, and `/exit` closes the session. Ctrl+C requests cancellation. Direct model weights are reused between prompts, but each prompt gets a fresh context. Basic fenced-code highlighting supports common C/C++/Rust/Python tokens; it is not a full parser. Model text is sanitised before rendering. No model-directed commands are dispatched. The native process remains unsandboxed. Thermal monitoring runs during inference; cooldowns persist within the session, not across unrelated processes. Idle memory pressure management and multi-turn context remain future work.
+Type a prompt and press Enter. `/help` lists local commands, `/thinking off` hides generated reasoning, `/rate 10` changes direct pacing, `/unload` releases cached model weights, `/security` displays the current restrictions, and `/exit` closes the session. Ctrl+C requests cancellation. Direct model weights are reused between prompts, but each prompt gets a fresh context. Basic fenced-code highlighting supports common C/C++/Rust/Python tokens; it is not a full parser. Model text is sanitised before rendering. No model-directed commands are dispatched. The native process remains unsandboxed. Thermal monitoring runs during inference; cooldowns persist within the session, not across unrelated processes. Idle model memory pressure management remains future work; P0-007A adds bounded multi-turn excerpts.
 
 ### Ollama fallback
 
@@ -196,3 +196,62 @@ Default-deny capability state, `/security` and `/sandbox` locked diagnostics, op
 
 ## P0-006C — Operator diagnostic broker
 Use `bash start.sh`, then `/sandbox status`, `/sandbox resources`, `/sandbox verify`, `/permissions`, `/audit`, `/audit save`. Review policy manually before diagnostics. Only the fixed disposable `catai-probe` is targeted. `/sandbox lock` disables further diagnostics until restart. Model-generated commands are never dispatched. See COMMANDS.md for exact restrictions and outstanding acceptance requirements. No compiler or repository access is enabled.
+
+## v0.7.0 — P0-007A compact session memory
+
+Interactive sessions retain bounded excerpts of completed user/answer pairs, not raw reasoning. See COMMANDS.md for memory controls and limitations. The default 8192-token context and balanced thermal policy are unchanged. Excerpts are lossy and cannot replace exact source files or compiler diagnostics. The byte allowance is conservative, not a tokenizer measurement; direct backend still enforces context limits. No persistence or automatic file access. Native Metal and recall validation pending.
+
+## v0.7.0 — P0-007B compressed session persistence
+
+Explicit `/session save NAME` and `/session load NAME` store bounded conversation excerpts in owner-only `sessions/NAME.catz` files using zlib. No automatic writes, overwrite, additional inference, permissions changes or context growth. A load replaces current history only after validation; memory must be enabled. Files are compressed, not encrypted. Requires zlib >= 1.2.9. See COMMANDS.md. Native GGUF acceptance remains outstanding.
+
+### P0-007B.1 — Input handling
+Use `/paste`, enter multiple lines, then enter `/end` on its own line to submit one prompt. `/cancel` discards the paste. Maximum paste payload: 32 KiB; actual inference context limits still apply. Commands outside paste mode accept surrounding spaces, tabs and CRLF. Enter each operator command separately after `You >` appears. Startup banner: `CatAI 0.7.1 | P0-007B.1`. Session save/load remains local, explicit, and never delegated to the model. Native acceptance pending.
+
+## P0-007B.2 — Output provenance
+
+Model response header: blue, explicitly unverified. Reasoning: grey. Local session save/load/clear and report/audit save confirmations: green `[CatAI: SUCCESS]`; local errors: red `[CatAI: ERROR]`. Inference completion: purple, not a verified action. `/color off` retains text labels. Code syntax colours remain unchanged. These labels distinguish application events from model claims; they are not a security boundary.
+
+### P0-008A
+Operator-selected native read-only source excerpts (1536 bytes per file; one selected at a time). See COMMANDS.md. No background scanning, repository writes, or model-controlled access. Use a disposable test repository first. Native host reading is not sandboxed; OpenShell model execution remains locked. Indexing, Git status, exact token budgeting, and sandboxed repository import are deferred.
+
+### P0-008B: lightweight repository discovery
+
+Run `bash start.sh`, `/repo open .`, `/repo index`, `/repo find Comfort`, `/repo search apply_comfort`, `/repo read include/catai/Comfort.hpp 2 8`, `/repo context`. Indexing and search are synchronous, bounded, single-threaded operations without inference or embeddings. `/repo status` reads HEAD only; use `git status --short --branch` explicitly in your normal terminal for working-tree changes. See COMMANDS.md for limits. Repository source injection is restricted to the direct GGUF backend; native reads are operator-controlled, not OpenShell-enforced. Keep proprietary repositories disconnected pending P0-008C.
+
+## P0-008C.1 — Sandbox source transport probe (0.8.2)
+
+`/repo sandbox probe` closes any active repository, clears active conversation memory, and requests a fixed synthetic header from the existing disposable `catai-probe` OpenShell sandbox. The fixed remote operation creates a private temporary directory under `/sandbox`, writes a synthetic header, reads it, and removes the temporary files on normal exit. The broker requires the exact expected output and locks diagnostics on failure. Output is limited to 2 KiB, with a 15-second remote timeout and 20-second local deadline. Source context is labelled untrusted and follows the existing context allowance. The command does not run inference. `/repo context` shows the excerpt; `/repo close` clears it. Session saving is blocked while this context is active. `/audit` records the operation. No host repository is copied or mounted. No arbitrary remote path, model-directed access, or compilation is enabled. Live sandbox execution and cleanup after interruption require macOS acceptance; this is a transport probe, not complete sandbox repository support.
+
+### P0-008C.2 — Controlled snapshot import
+
+See COMMANDS.md for the explicit operator-only import helper. It transfers only the selected CatAI headers to a fresh OpenShell directory and checks SHA-256. No repository mount, model file tools or compilation. Live OpenShell upload, gateway identity/policy attestation and failure cleanup remain unverified. Keep the existing Balanced thermal settings. No C++ rebuild required for this script-only increment.
+
+### P0-009A.1
+Operator-side structured patch review via `scripts/openshell_patch.py`; see COMMANDS.md. Restricted to the existing two-header import allowlist. Fresh candidate snapshots are checksum-verified; no native writes or code execution. Live testing required. Existing import transport buffers output before checking its size; automatic attestation and remote cleanup remain outstanding.
+
+### P0-009A.2: Interactive patch proposals
+
+Version 0.9.0 introduces `/patch snapshot`, `/patch propose`, `/patch`, `/patch validate`, `/patch diff`, `/patch apply` and `/patch reject`. See root COMMANDS.md for the full workflow. The operator selects a previously imported disposable snapshot and one of two allowlisted CatAI headers. CatAI retrieves exact source, invokes its existing local inference pipeline once, and holds the model's untrusted JSON in memory. A fixed Python bridge reuses the prior strict validator and transfer tool. Both files and the proposed replacement are bound to the reviewed fingerprint, then checked again after explicit operator approval. Candidate upload is isolated and checksum-verified; original snapshots and host files remain unchanged. No automatic compilation, autonomous model tools or host shell fallback. Native Mac/live gateway acceptance, automatic policy attestation, remote cancellation/cleanup and per-process resource ceilings remain outstanding.
+
+### P0-009B.1: bounded compiler verification
+
+The operator may run `scripts/openshell_compile.py` against an approved two-header snapshot after exiting inference. The fixed harness checks syntax, comfort preset invariants and interface compatibility. The guest shell applies hard/soft resource limits before starting a compiler. The remote timeout is 60 seconds and local deadline 75 seconds; local capture is capped at 256 KiB. No generated programs are executed. No network installation or native fallback is attempted if a compiler is unavailable. Review effective policy manually before approval. Remote timeout/cancellation and resource enforcement require live acceptance; limits are per process or user, not aggregate CPU/memory guarantees. Local diagnostics are escaped before rendering. This increment does not provide interactive compilation or recursive feedback yet.
+
+P0-009B.1-dev: fixed development sandbox routing for Python import/patch/compiler; native probe diagnostics unchanged. Fresh import and live policy/compile acceptance required.
+
+P0-009B.2 adds operator-approved runtime regression fixtures via `scripts/openshell_regression.py`. See COMMANDS.md for the four acceptance commands. Only the pinned original two-header fixture may execute; negative tests are fixed mutations in fresh staging copies, never changes to the imported snapshot or native repository.
+
+### P0-009B.3
+Interactive `/compile`, `/test`, `/verify`, `/verify status`, `/diagnostics` and `/diagnostics clear` now use the existing operator-only broker. Review the selected snapshot and approve with `VERIFY`. Candidate runtime execution remains locked. See COMMANDS.md for acceptance instructions.
+
+### P0-009C.1 — Bounded operator-stepped correction
+
+`/repair` uses the original patch request and snapshot-bound compiler diagnostics to request a new JSON amendment from the local model. Two attempts per explicit patch task, no repeated source-hash attempts, no autonomous uploads or compilation. Continue using `/patch validate`, `/patch diff`, `/patch apply`, and `/compile` between corrections. `/repair status`, `/repair reset`, and `/repair cancel` manage the in-memory lineage. See COMMANDS.md for acceptance instructions. Runtime remains pinned to the original trusted fixture. Native model benchmark and complete security certification are pending.
+
+## P0-009C.2 — bounded correction orchestration (0.9.3)
+`/repair run` chains existing repair, validation, approved application and approved compilation handlers. Maximum two attempts per lineage. No runtime execution or native writes. Full live model correction and remote cancellation remain unverified.
+
+## P0-009C.4 — constrained amendment output (0.9.4)
+
+The direct llama.cpp backend has a dedicated structured generation entry point and an answer-only GBNF sampler. Ordinary conversation and model reasoning retain the existing sampler. The grammar constrains the final response to replacement and explanation JSON strings; independent patch validation and operator approval remain mandatory. Non-whitespace bytes crossing the natural reasoning boundary cause safe rejection. No native write or arbitrary executable permission is added. Native llama.cpp/Metal acceptance remains pending; this is not a security-certified coding agent.

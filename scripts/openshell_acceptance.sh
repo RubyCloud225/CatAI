@@ -2,7 +2,7 @@
 # Operator-only preliminary acceptance; never unlocks tools.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[[ $# == 1 && $1 == catai-probe ]] || { echo 'Usage: bash scripts/openshell_acceptance.sh catai-probe' >&2; exit 2; }
+[[ $# == 1 && ( $1 == catai-probe || $1 == catai-dev ) ]] || { echo 'Usage: bash scripts/openshell_acceptance.sh catai-probe|catai-dev' >&2; exit 2; }
 bash "$ROOT/scripts/openshell_probe.sh" "$1"
 # Check alternate paths to a read-only location. Ordinary Unix permissions may
 # also deny this operation; independent enforcement evidence is still required.

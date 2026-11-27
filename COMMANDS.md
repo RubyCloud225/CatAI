@@ -1,4 +1,4 @@
-# CatAI command reference — v0.6.0 (P0-006C)
+# CatAI command reference — v0.9.2 (P0-009C.1)
 
 This root file is the canonical reference for implemented commands. Type `/help` inside CatAI for the short list. Shell commands below are typed into your terminal, not into the model prompt.
 
@@ -48,7 +48,7 @@ Operator-only preliminary sandbox checks: `bash scripts/openshell_acceptance.sh 
 | `/report save` | Save report under reports/ |
 | `/models` | List backend models |
 | `/unload` | Release model |
-| `/clear` | Reports no retained conversation context yet |
+| `/clear` | Clears retained conversation context |
 | `/security` | Show security boundary; locked |
 | `/sandbox` | Show same locked security state; no external command execution |
 | `/exit` | End session |
@@ -174,7 +174,7 @@ Reasoning is displayed separately by default after inference completes; `--hide-
 bash scripts/run.sh --profile advanced-eco --gguf "$MODEL" --rate 15 --interactive
 ```
 
-Commands: `/help`, `/status`, `/thermal`, `/rate N` (direct backend, 1–60), `/thinking on`, `/thinking off`, `/color on`, `/color off`, `/models`, `/unload`, `/security`, `/exit`. `/clear` reports that prompts currently have no retained conversation context. Direct generation streams text; Ollama remains buffered. Model weights are cached by the direct backend until unload/exit/thermal cancellation. Code highlighting is basic and line-oriented within Markdown fences. Native acceptance pending. Do not enable file or command tools before OpenShell validation.
+Commands: `/help`, `/status`, `/thermal`, `/rate N` (direct backend, 1–60), `/thinking on`, `/thinking off`, `/color on`, `/color off`, `/models`, `/unload`, `/security`, `/exit`. `/clear` clears retained conversation context (P0-007A). Direct generation streams text; Ollama remains buffered. Model weights are cached by the direct backend until unload/exit/thermal cancellation. Code highlighting is basic and line-oriented within Markdown fences. Native acceptance pending. Do not enable file or command tools before OpenShell validation.
 
 ## P0-005.1 — Adaptive reasoning (direct DeepSeek GGUF)
 
@@ -226,3 +226,193 @@ Launch without `--rate` to retain the balanced default. Explicit `--rate` overri
 | `/audit save` | Create owner-only catai-audit-* file in current directory |
 
 Only exact operator commands dispatch fixed diagnostics. Model output cannot dispatch tools. Requires existing disposable catai-probe on the operator-configured local gateway and OpenShell installed at /opt/homebrew/bin/openshell or /usr/local/bin/openshell. Never use a sandbox containing proprietary data. Diagnostics are synchronous, skipped at serious/critical thermal pressure, followed by at least ten seconds before next inference, with 15-second remote exec timeout, 20-second host deadline and 256 KiB capture ceiling. No host-shell fallback. Any failed diagnostic locks further diagnostics until restart. Host timeout does not independently establish remote termination. No automatic policy attestation, per-process resource enforcement, compilation, or model execution yet.
+
+## P0-007A — Compact conversation memory
+
+| Command | Behaviour |
+|---|---|
+| `/memory` | Show enabled state, retained turns, payload bytes and eviction count |
+| `/memory on` | Enable retention of completed turns (default) |
+| `/memory off` | Disable retention and clear existing history |
+| `/memory clear` | Clear history without changing enabled state |
+| `/history` | Display retained excerpts, not a full transcript |
+| `/session new` | Clear conversation context; does not reset security, thermal settings or audit counters |
+| `/clear` | Alias for `/memory clear` |
+
+In RAM, maximum 8 turns and 8192 payload bytes, user excerpt 1024 bytes and answer excerpt 2048 bytes per turn. No raw thinking is retained. Only completed responses are retained. Prompt augmentation is limited to 4096 bytes and further reduced using a conservative byte-based allowance from the effective context and generation budget. Old turns are omitted first; the current prompt is unchanged. Excerpts are lossy head/tail clipping with omission markers and angle brackets escaped by substitution; this can change code. No extra model calls, semantic summarization or KV-cache compression. Explicit session persistence is described below. Security permissions unchanged.
+
+## P0-007B — Explicit compressed session persistence
+
+| Command | Behaviour |
+|---|---|
+| `/session save NAME` | Save current retained excerpts to `sessions/NAME.catz`; refuses overwrite |
+| `/session load NAME` | Replace current in-memory conversation with saved excerpts after validation |
+| `/session new` | Clear current in-memory conversation only; saved files remain |
+
+Names: 1–48 ASCII letters, digits, underscores or hyphens. Memory must be enabled. No automatic saves or loads; no raw reasoning, permissions, settings or audit history stored. zlib compression is lossless over the already-lossy excerpts, not encryption. Owner-only directory/files, bounded compressed input and decompression, symlink rejection and strict format checks. Saved files are ignored by Git. To remove a saved session, exit CatAI and use the terminal (e.g. `rm sessions/demo.catz`). Clearing memory does not delete saved files. Do not save sensitive content unless you accept local plaintext-equivalent storage. Requires zlib >= 1.2.9 (CMake checks dependency).
+
+### P0-007B.1 — Input handling
+Use `/paste`, enter multiple lines, then enter `/end` on its own line to submit one prompt. `/cancel` discards the paste. Maximum paste payload: 32 KiB; actual inference context limits still apply. Commands outside paste mode accept surrounding spaces, tabs and CRLF. Enter each operator command separately after `You >` appears. Startup banner: `CatAI 0.7.1 | P0-007B.1`. Session save/load remains local, explicit, and never delegated to the model. Native acceptance pending.
+
+## P0-007B.2 — Output provenance
+
+Model response header: blue, explicitly unverified. Reasoning: grey. Local session save/load/clear and report/audit save confirmations: green `[CatAI: SUCCESS]`; local errors: red `[CatAI: ERROR]`. Inference completion: purple, not a verified action. `/color off` retains text labels. Code syntax colours remain unchanged. These labels distinguish application events from model claims; they are not a security boundary.
+
+## P0-008A — Operator-selected repository excerpts
+
+- `/repo open .` — open current Git working tree (explicit operator action).
+- `/repo` — display selected root.
+- `/repo read include/catai/Comfort.hpp` — read and select first 1536 bytes of one permitted source file; inspect before prompting.
+- `/repo context` — display selected excerpt.
+- `/repo clear` — remove excerpt and active memory.
+- `/repo close` — close root and clear active memory.
+
+Only explicit commands read native host files. No model filesystem tools, automatic indexing, Git execution, writes or OpenShell repository transfer. Selected excerpts may be included in subsequent prompts when the conservative byte allowance permits. Use local GGUF only for sensitive content; this interface is not a confidentiality boundary. Session saving is blocked while a repository is open. Previously saved sessions are not erased by closing a repository.
+
+## P0-008B — Bounded repository discovery (0.8.1)
+
+| Command | Behaviour |
+|---|---|
+| `/repo index` | Explicitly rebuild permitted source-path index; reports partial results if scan limits reached |
+| `/repo tree` | Display up to 100 indexed relative paths (flat tree) |
+| `/repo find Comfort` | Case-sensitive literal substring search of indexed relative paths; up to 20 results |
+| `/repo search apply_comfort` | Case-sensitive literal text search (not semantic or AST symbol lookup); reports path and line, up to 20 results |
+| `/repo status` | Read `.git/HEAD` only; branch ref or detached HEAD; working-tree changes not inspected |
+| `/repo read include/catai/Comfort.hpp 2 8` | Select inclusive one-based line range; max 1536 source bytes, first 64 KiB scanned |
+| `/repo read PATH` | Add first 1536 bytes of permitted source file |
+| `/repo context` | Display retained excerpts, newest additions last |
+| `/repo context clear` | Clear selected excerpts and active conversation memory; keep index and repository open |
+| `/repo close` | Close repository and clear index, excerpts and active memory |
+
+Run `/repo index` again after changes; stale indexed paths are revalidated before reading. Max 4096 paths, 512 KiB path payload (excludes allocation overhead), 16384 directory entries and approximately 2 seconds per scan/search (checked between filesystem operations, not a hard I/O deadline). Search reads at most 64 KiB per file and 4 MiB total; results can be partial. No symlink traversal or hard-linked files. Original source allowlist retained. Up to four excerpts, with a shared 4096-byte limit including labels; oldest evicted first. Only newest whole excerpts fitting the existing conservative context allowance are injected, and only with direct GGUF. No raw repo-derived conversation retained while repository open. No native Git subprocess, no working-tree diff/status, no automatic model file tools or OpenShell import. Operator-only native reads are not sandbox enforcement.
+
+## P0-008C.1 — Sandbox source transport probe (0.8.2)
+
+`/repo sandbox probe` closes any active repository, clears active conversation memory, and requests a fixed synthetic header from the existing disposable `catai-probe` OpenShell sandbox. The fixed remote operation creates a private temporary directory under `/sandbox`, writes a synthetic header, reads it, and removes the temporary files on normal exit. The broker requires the exact expected output and locks diagnostics on failure. Output is limited to 2 KiB, with a 15-second remote timeout and 20-second local deadline. Source context is labelled untrusted and follows the existing context allowance. The command does not run inference. `/repo context` shows the excerpt; `/repo close` clears it. Session saving is blocked while this context is active. `/audit` records the operation. No host repository is copied or mounted. No arbitrary remote path, model-directed access, or compilation is enabled. Live sandbox execution and cleanup after interruption require macOS acceptance; this is a transport probe, not complete sandbox repository support.
+
+## P0-008C.2 — Operator-only sandbox source import (terminal)
+
+Exit CatAI before importing. Inspect `openshell status` and `openshell sandbox get catai-dev` and confirm the local authenticated gateway and restricted disposable sandbox. Review the source files, then run:
+
+```bash
+python3 scripts/openshell_import.py include/catai/Comfort.hpp include/catai/Profile.hpp
+```
+
+Type `IMPORT` to approve the exact staged bytes and hashes. Only these two CatAI headers are supported, 64 KiB each, no symlinks/hardlinks, no repository mount. Each run creates a fresh private `/sandbox/catai-import-...` directory, preserving the include paths, uploads the selected files and verifies remote SHA-256. The directory path is printed; no automatic deletion or model access. A failed import may leave partial data; inspect/delete the disposable sandbox manually when finished. No session capabilities are unlocked. Python 3 standard library only; no additional AI calls. This is a terminal helper, not a slash command. Offline checks: `python3 tests/test_import.py`.
+
+## P0-009A.1 — Operator-reviewed structured patches (terminal)
+
+```bash
+python3 tests/test_patch.py
+python3 scripts/make_patch_example.py > /tmp/catai-patch.json
+python3 scripts/openshell_patch.py SNAPSHOT /tmp/catai-patch.json
+python3 scripts/openshell_patch.py SNAPSHOT /tmp/catai-patch.json --apply
+```
+
+Use a previously checksum-verified import containing both Comfort.hpp and Profile.hpp. The JSON schema requires exactly `target`, `original_sha256`, `original`, `replacement`, `explanation`. Original and replacement are complete file texts. Review mode is read-only; apply mode requires typing `PATCH` and creates a fresh candidate snapshot, not an in-place change. Both original remote and native source are preserved. Model explanations are unverified. No compilation or automatic model dispatch. `/patch` commands are not implemented yet.
+
+## P0-009A.2 — Interactive patch workflow (CatAI 0.9.0)
+
+Run `bash start.sh` from the CatAI checkout (native direct GGUF backend). Use only the disposable `catai-dev` sandbox, after reviewing the authenticated gateway and restrictive effective policy. Import both approved CatAI headers first if a checksum-verified snapshot is unavailable.
+
+| Command | Effect |
+|---|---|
+| `/patch snapshot /sandbox/catai-import-<24 lowercase hex digits>` | Select an existing isolated snapshot; no reads or verification yet; discards previous pending proposal. |
+| `/patch propose include/catai/Comfort.hpp` | Prompt for a one-line change description (1–512 bytes), retrieve exact source from OpenShell, and make one local inference request. `include/catai/Profile.hpp` is the only other accepted target. |
+| `/patch` | Display snapshot, pending and reviewed flags, and unverified model JSON. |
+| `/patch validate` | Validate strict JSON, exact original bytes, replacement and both remote source files; display deterministic diff and bind review to both file hashes. No writes. |
+| `/patch diff` | Display the last reviewed diff without inference. |
+| `/patch apply` | Redisplay diff, require exact `PATCH` approval on a separate line, recheck the snapshot and create a new checksum-verified candidate. No native writes or compilation. |
+| `/patch reject` | Discard pending proposal without changing the selected snapshot. |
+
+Model response must be a bare JSON object with string fields `replacement` (complete updated source) and `explanation`. No Markdown fences. Original SHA-256 is calculated independently by Python, not supplied by the model. The model does not receive conversation history or other repository excerpts for this operation. Invalid bridge responses or failures lock diagnostics until CatAI restarts; restart does not grant model tools. Pending proposal lives in memory only and is cleared on apply, explicit rejection, snapshot change, repository switch/clear/close, session new/clear, or sandbox lock. `/audit` and `/audit save` record the bridge operation outcome but not raw source content. Review the actual diff, not the model's explanation. A checksum-verified candidate is not a compiled or tested candidate.
+
+Limits: two allowlisted headers, target at most 2 KiB for interactive proposals, model output at most 16 KiB, request 128 KiB, helper output 256 KiB, helper wall-clock deadline 180 s, underlying OpenShell commands bounded as before. No new model, no native repository modification, no arbitrary shell commands. Existing 10 t/s, 20 s work / 15 s rest defaults are unchanged. Helper failures can leave partial remote data; remote cleanup and cancellation are unverified. Python 3 is required at a standard system/Homebrew location. The build embeds the trusted checkout path for the helper; rebuild if the checkout moves.
+
+Tests: `bash scripts/test.sh`; `python3 tests/test_interactive_patch.py`; `python3 tests/test_patch.py`; `python3 tests/test_import.py`. Optional mock HTTP suite: `python3 tests/mock_http_test.py build/catai` (requires port 11434 free; do not run against an active Ollama server).
+
+## P0-009B.1 — Operator-only compile-time verification
+
+Exit CatAI before running this command to avoid concurrent inference and compilation:
+
+```bash
+python3 scripts/openshell_compile.py /sandbox/catai-import-<24-hex-character-id>
+```
+
+Use the actual candidate path printed by `/patch apply`. Review `openshell status` and `openshell sandbox get catai-dev` first, then approve with `COMPILE`. The script checks both source hashes, stages private copies and invokes a fixed C++20 syntax-only harness inside OpenShell. No generated executable is run. A missing compiler is a blocker, not a pass. No host compiler fallback. The existing interactive commands are unchanged.
+
+Offline regression: `python3 tests/test_compile.py`.
+
+### Development sandbox routing (P0-009B.1-dev)
+
+Source import, patch bridge and compiler use fixed `catai-dev`. Existing `/sandbox` and `/repo sandbox probe` diagnostics still target `catai-probe` only; they do not attest the development sandbox. Run `bash scripts/openshell_acceptance.sh catai-dev` and review effective policy before any transfer. Re-import both headers; old probe snapshot paths are not portable. No runtime execution or host fallback.
+
+## P0-009B.2 — Fixed runtime regression fixtures
+
+Close CatAI inference. Review authenticated gateway and restrictive `catai-dev` policy. Use the original pinned two-header import (not a model candidate). Run each command separately and approve each with `TEST`:
+
+```bash
+SNAPSHOT=/sandbox/catai-import-8d7e15454f199fc85c71e28e
+python3 scripts/openshell_regression.py "$SNAPSHOT" --case baseline
+python3 scripts/openshell_regression.py "$SNAPSHOT" --case compile-error
+python3 scripts/openshell_regression.py "$SNAPSHOT" --case behavior-error
+python3 scripts/openshell_regression.py "$SNAPSHOT" --case timeout
+python3 tests/test_regression.py
+```
+
+Baseline tests B01 presets, B02 application, B03 lookup and B04 unrelated fields. Compile-error appends a fixed preprocessor error in a disposable staging copy; behavior-error changes cooling assignment in a disposable staging copy; timeout runs a fixed sleep under a one-second timeout. Success means the expected outcome was observed, including expected failures for negative fixtures. Both original source hashes are rechecked after every completed remote invocation. Source hashes are pinned to the reviewed original; arbitrary model-generated programs remain prohibited. Hard limit values are printed and checked; this does not establish actual enforcement of every resource ceiling or lost-gateway cancellation. No host execution fallback, no new interactive commands, no C++ rebuild. If OpenShell maps guest nonzero statuses to a generic status, negative fixtures fail closed and require transport investigation.
+
+### P0-009B.2 macOS offline test correction
+
+`python3 tests/test_regression.py` selects Linux guest-shell fixtures on Linux and native fixed-fixture Clang smoke tests on macOS (one platform test is skipped). Native smoke tests use subprocess deadlines, not Linux resource ceilings, and do not certify sandbox enforcement. The production OpenShell script and its mandatory hard limits are unchanged. Run all four live OpenShell cases separately.
+
+## P0-009B.3 — Interactive verification
+Select `/patch snapshot PATH` first (successful `/patch apply` also selects the new candidate). Review the displayed hashes and the authenticated gateway / restrictive catai-dev policy before typing `VERIFY`. All commands are operator-only.
+
+| Interactive command | Action |
+|---|---|
+| `/compile` | Syntax and fixed compile-time checks only |
+| `/test` | Run pinned baseline regression only; refuses modified sources |
+| `/verify` | Compile, then run baseline tests if hashes are pinned; otherwise report compiled-runtime-locked |
+| `/verify status` | Show historical outcome and snapshot path; not current attestation |
+| `/diagnostics` | Display up to 4096 bytes of retained untrusted diagnostics |
+| `/diagnostics clear` | Clear diagnostic text |
+
+The direct model unloads before verification; no inference occurs during the synchronous bridge. Serious/critical thermal states defer launch, and a ten-second recovery gate follows bridge operations. No automatic correction, no native compiler fallback and no arbitrary candidate runtime execution. Existing offline macOS regression hotfix included.
+
+```bash
+python3 tests/test_interactive_verify.py
+python3 tests/test_regression.py
+```
+
+## P0-009C.1 — Operator-stepped diagnostic correction
+
+Build with `bash scripts/build.sh -DCATAI_LLAMA=ON -DCMAKE_PREFIX_PATH="$(brew --prefix llama.cpp)"` and run `bash scripts/test.sh`. Offline Python: `python3 -m unittest discover -s tests -p 'test_*.py'`.
+
+| Command | Purpose |
+|---|---|
+| `/repair` | Generate one correction from the last eligible compile failure in the active patch lineage |
+| `/repair run` | Run bounded correction chain from eligible compiler failure; requires PATCH and VERIFY approvals for every candidate |
+| `/repair status` | Show attempts used (maximum two) and eligibility |
+| `/repair reset` | Clear correction lineage and pending proposal |
+| `/repair cancel` | Same as reset; no automatic execution is scheduled |
+
+Select an imported two-header snapshot, `/patch propose include/catai/Comfort.hpp`, describe a legitimate change, `/patch validate`, `/patch diff`, `/patch apply` (approve `PATCH`), then `/compile` (approve `VERIFY`). If compilation fails with a recognised source diagnostic, `/repair status` should show eligibility. `/repair` consumes one attempt and retrieves the failed source only if both verified hashes still match. Validate, review, approve and compile the correction using the existing commands. A successful compilation ends eligibility. No correction is generated for unverified outcomes. A repeat of the same previously attempted source hashes is refused. New explicit patch tasks start a new budget; reset/cancel clears the task rather than granting more attempts on the existing failure. `/diagnostics clear` invalidates retained repair evidence. Manual /repair does not schedule upload or compilation; /repair run orchestrates these operations with explicit approval at each stage. Runtime remains pinned to the original approved fixture. Native source is untouched. The model must return valid JSON; a rejected or cancelled attempt still consumes its budget. Compiler diagnostic classification is conservative and heuristic, not a security proof. Live Mac/Metal and actual correction acceptance remain outstanding.
+
+### Malformed model proposal (P0-009C.1 hotfix)
+Invalid JSON or proposal schema during `/patch validate` is a recoverable rejection, not a broker lock. Use `/patch` to inspect, `/patch reject` to discard, then `/patch propose PATH` to retry. Enter commands individually. Actual bridge failures and apply failures still lock diagnostics; restart only after investigating. Compiler repair requires real source diagnostics.
+
+### P0-009C.2 — Bounded repair orchestration
+After an approved candidate fails compilation, run `/repair status` and then `/repair run` if eligible. The controller generates a correction, validates it, displays the diff, requests `PATCH`, then requests `VERIFY` for compilation. A further eligible compile failure schedules the second and final repair. A rejected proposal, cancelled approval, infrastructure failure, repeated source or exhausted budget stops the chain. No runtime test is scheduled. `/repair` still generates one correction manually. `Ctrl+C` or declining approval stops further queued stages; remote cancellation is not certified.
+
+### P0-009C.4 — Grammar-constrained amendments (0.9.4)
+
+No new interactive commands. `/patch propose`, `/repair`, and `/repair run` use the direct GGUF structured generation path automatically. Normal chat and reasoning are unrestricted. The final answer must follow the two-field JSON grammar; non-whitespace text sharing the natural reasoning delimiter causes rejection. Incomplete generation is not captured. Existing schema, checksums, review and approval still apply. No unconstrained fallback is permitted for structured generation.
+
+```bash
+bash scripts/build.sh -DCATAI_LLAMA=ON -DCMAKE_PREFIX_PATH="$(brew --prefix llama.cpp)" && bash scripts/test.sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+bash start.sh
+```
+
+Publication (operator-owned local Git history): inspect `git status --short`, `git diff`, `git log --all --oneline`, `git log --all --name-only --format=` and review all historical content for private source, credentials, model weights and personal data before staging or pushing. `.gitignore` does not remove tracked content or historical secrets. Do not publish until native grammar acceptance and licence choice are reviewed.

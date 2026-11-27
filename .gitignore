@@ -5,3 +5,19 @@
 reports/
 
 catai-audit-*
+
+sessions/
+
+# Local models, Python caches, credentials and private runtime artefacts
+__pycache__/
+*.py[cod]
+*.gguf
+*.safetensors
+*.catz
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.zip

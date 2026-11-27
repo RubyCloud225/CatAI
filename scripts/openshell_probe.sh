@@ -2,7 +2,7 @@
 # Operator-only smoke test. Never called by model output or CatAI inference.
 set -euo pipefail
 command -v openshell >/dev/null || { echo 'OpenShell not installed; tools remain locked.' >&2; exit 1; }
-[[ $# == 1 && $1 == catai-probe ]] || { echo 'Usage: bash scripts/openshell_probe.sh catai-probe' >&2; exit 2; }
+[[ $# == 1 && ( $1 == catai-probe || $1 == catai-dev ) ]] || { echo 'Usage: bash scripts/openshell_probe.sh catai-probe|catai-dev' >&2; exit 2; }
 name=$1
 openshell --version
 openshell sandbox get "$name"

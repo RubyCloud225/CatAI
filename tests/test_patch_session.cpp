@@ -1,0 +1,3 @@
+#include "catai/PatchJson.hpp"
+#include <cassert>
+int main(){using namespace catai;PatchSession p;assert(!p.pending());assert(!p.reviewed());assert(!PatchSession::valid_snapshot("/sandbox/../etc"));p.bind("/sandbox/catai-import-"+std::string(24,'a'));p.target="include/catai/Comfort.hpp";p.original="a\n";p.capture("{\"replacement\":\"b\",\"explanation\":\"test\"}");assert(p.pending());assert(!p.reviewed());auto r=patch_response(patch_request_json(p,"validate"));assert(patch_field(r.get(),"original")=="a\n");p.review="diff";p.token=std::string(64,'a');assert(p.reviewed());p.capture("new");assert(!p.reviewed());p.reset();assert(!p.pending()&&p.snapshot.empty());}

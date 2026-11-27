@@ -60,3 +60,81 @@ Linux regression: 27/27; mock HTTP: 8/8. Launcher tested with mock Ollama and ex
 Owner live evidence: catai-probe Ready, UID 1000, preliminary filesystem denial checks passed, synthetic host canary absent, outbound TCP to 1.1.1.1:443 permission denied, guest 2 CPUs, MemTotal 2036904 kB, zero swap. Guest process limits remain permissive; no cgroup ceilings visible. These are scoped smoke checks, not complete isolation certification.
 - Fixed operator diagnostics, synchronous scheduling, host capture/deadline limits, session lock on failure, bounded audit export implemented. Model tools always denied.
 - Remaining: native compilation, live diagnostic and disconnect tests, independent filesystem/network policy verification, trusted sandbox identity/policy binding, actual process limits and remote cancellation, compilation and recursive feedback.
+
+## P0-007A — Compact conversation memory
+
+Linux regression 29/29; mock HTTP 8/8 including verification that the next prompt receives previous user and answer but not reasoning. Bounded RAM retention, loss-marked excerpts, oldest-first eviction and clear/off commands implemented. Native GGUF recall, resource measurements, lossless session persistence and semantic compression remain pending. Model tools remain locked; gateway failure and process-limit acceptance outstanding.
+
+## P0-007B — Explicit compressed session persistence
+
+Linux Debug CTest 30/30, mock HTTP 9/9 including save/restore across independent processes. zlib-compressed bounded excerpts, validated names and data sizes, owner-only storage, no overwrite, symlink rejection and transactional in-memory replacement. No new inference or change to security/thermal configuration. Native macOS direct backend and real model recall remain pending. Compression does not reduce model weights or KV cache memory; storage is not encrypted. Existing broker indentation compiler warning remains.
+
+### P0-007B.1 — Input handling
+Use `/paste`, enter multiple lines, then enter `/end` on its own line to submit one prompt. `/cancel` discards the paste. Maximum paste payload: 32 KiB; actual inference context limits still apply. Commands outside paste mode accept surrounding spaces, tabs and CRLF. Enter each operator command separately after `You >` appears. Startup banner: `CatAI 0.7.1 | P0-007B.1`. Session save/load remains local, explicit, and never delegated to the model. Native acceptance pending.
+
+## P0-007B.2 — Output provenance
+
+Model response header: blue, explicitly unverified. Reasoning: grey. Local session save/load/clear and report/audit save confirmations: green `[CatAI: SUCCESS]`; local errors: red `[CatAI: ERROR]`. Inference completion: purple, not a verified action. `/color off` retains text labels. Code syntax colours remain unchanged. These labels distinguish application events from model claims; they are not a security boundary.
+
+## P0-008A — operator-selected repository excerpts
+Linux non-llama build: 32 regression tests passed. Native macOS and real-model context validation pending. No model file capabilities granted. No Git tree/index/status commands in this increment. Read-only native operator bridge is not OpenShell enforcement. Test only synthetic/non-confidential source initially.
+
+### P0-008B — implemented, native acceptance pending
+- Retained Apple libc++ portability fix (`const auto&` filesystem iterator).
+- Added bounded path index, flat tree, literal filename/text search, HEAD-only branch inspection, range reads and bounded multi-excerpt context.
+- All new commands are explicit operator-only; no model-directed tools enabled. No Git process or working-tree change inspection in this increment.
+- Linux default-backend regression suite: 34 tests (including two new repository tests). Native Metal and macOS testing pending. Limits are payload/scan bounds, not whole-process memory guarantees.
+
+## P0-008C.1 — Sandbox source transport probe (0.8.2)
+
+`/repo sandbox probe` closes any active repository, clears active conversation memory, and requests a fixed synthetic header from the existing disposable `catai-probe` OpenShell sandbox. The fixed remote operation creates a private temporary directory under `/sandbox`, writes a synthetic header, reads it, and removes the temporary files on normal exit. The broker requires the exact expected output and locks diagnostics on failure. Output is limited to 2 KiB, with a 15-second remote timeout and 20-second local deadline. Source context is labelled untrusted and follows the existing context allowance. The command does not run inference. `/repo context` shows the excerpt; `/repo close` clears it. Session saving is blocked while this context is active. `/audit` records the operation. No host repository is copied or mounted. No arbitrary remote path, model-directed access, or compilation is enabled. Live sandbox execution and cleanup after interruption require macOS acceptance; this is a transport probe, not complete sandbox repository support.
+
+## P0-008C.2 — Controlled source snapshot import
+
+Three offline Python tests passed (bounded safe source snapshot, simulated upload/checksum, rejection of wrong checksum). Native OpenShell upload acceptance pending. Existing 0.8.2 inference binary unchanged; no C++ regression rerun for script-only amendment. Manual gateway/policy review remains mandatory; no automatic attestation, no remote cleanup guarantee, no model-directed tools. Captured CLI output is checked after collection, not streaming-bounded. Only two non-confidential CatAI headers supported. No MAHQ transfer.
+
+## P0-009A.1 — structured amendment foundation
+- Implemented strict JSON schema, original SHA-256 and exact source matching, escaped diff review, explicit approval, fresh candidate import.
+- 10 offline patch tests and 3 import tests passed.
+- Pending: live patch transfer, integrated interactive commands, structured model output capture, audit integration, remote policy attestation, per-process limits, compilation and recursive feedback. Existing C++ regression suite not rerun for this script-only increment.
+
+## P0-009A.2 — Interactive patch proposal capture (0.9.0)
+
+- [x] Fixed local inference proposal request; no history injected.
+- [x] Bounded in-memory pending proposal, operator command dispatch and explicit review.
+- [x] Reuse Python schema/checksum/diff validation; both-file review fingerprint.
+- [x] Explicit `PATCH` approval; candidate upload only, no native source writes.
+- [x] Fixed executable bridge, bounded time/output and audit events; failure locks diagnostics.
+- [x] Root COMMANDS.md updated.
+- [x] Linux non-llama C++ build: 37/37 CTest; mock HTTP: 10/10; offline Python tests: 22/22 (9 bridge + 10 patch + 3 import).
+- [ ] Native macOS direct GGUF build and actual model JSON capture.
+- [ ] Live interactive OpenShell validate/apply acceptance.
+- [ ] Automatic effective-policy attestation, remote cancellation/cleanup, per-process resource enforcement.
+- [ ] P0-009B sandbox compilation and tests.
+- [ ] P0-009C bounded recursive diagnostics and correction.
+
+No change to the inference thermal defaults. Native repository writes and model-directed execution remain locked. The operator must review policy and diff; a successful transfer is not proof of code correctness.
+
+## P0-009B.1 — Compile-time verification
+
+- Implemented: fixed operator-only compiler harness, checksum-bound approval, fresh staging, bounded capture, guest resource limits, no host fallback.
+- Offline: 5 compiler tests (including local trusted harness syntax compilation); 22 existing Python patch/import/bridge tests passed.
+- Pending: live OpenShell compiler availability, resource limit application, cancellation and cleanup, policy attestation, real candidate compilation, runtime tests and interactive integration. Existing C++ suite not rerun for this script-only change. Model execution remains locked.
+
+P0-009B.1-dev: fixed development sandbox routing for Python import/patch/compiler; native probe diagnostics unchanged. Fresh import and live policy/compile acceptance required.
+
+## P0-009B.2
+Fixed pinned-source runtime harness implemented. Offline Linux tests exercise baseline, compile failure, behavioral failure, timeout and original source preservation. Live OpenShell acceptance pending. Model-generated executable execution remains locked pending full security acceptance. Resource-limit enforcement and remote cleanup on disconnect remain unverified.
+
+## P0-009B.3 — Interactive verification
+Linux build without llama.cpp: 38/38 CTest passes; Python suites 40 cases, 39 passed and one platform skip. Operator reported previous regression acceptance passed. New bridge tests use mocked guest transport. Live macOS/Metal and OpenShell interactive verification remain untested. Runtime restricted to exact pinned baseline; compiler-only checks for candidates. No automatic policy attestation, complete remote cancellation guarantee or recursive correction. Bridge errors lock diagnostics; compiler exit 1 with start marker and no completion is retained as compile-failed, not a success. Historical result does not attest current source.
+
+## P0-009C.1 — Operator-stepped correction (0.9.2)
+Implemented in-memory task/target/candidate lineage, two-attempt budget, previously attempted source-hash detection, snapshot-bound compiler diagnostics, repair prompt and interactive commands. Both source hashes are rechecked on repair prepare/validate/apply. Compiler exit marker and source diagnostic matching reduce misclassification of transport/infrastructure failures. Linux non-llama Debug CTest: 40/40 passed. Python: 43 cases, 42 passed, one platform skip. No change to thermal settings or runtime permissions. Native interactive verification and real model correction remain untested. Fully automated correction orchestration, behavioural candidate verification, and complete sandbox security acceptance remain outstanding.
+
+## P0-009C.2 — bounded correction orchestration (0.9.3)
+`/repair run` chains existing repair, validation, approved application and approved compilation handlers. Maximum two attempts per lineage. No runtime execution or native writes. Full live model correction and remote cancellation remain unverified.
+
+## P0-009C.4 — grammar-constrained amendments (0.9.4)
+
+41/41 C++ core tests passed on Linux with CATAI_LLAMA=OFF, including boundary tests; Python discovery: 46 tests, 45 passed and one macOS-specific skip. Pinned Comfort.hpp and Profile.hpp hashes unchanged. The optional llama.cpp source was amended but not compiled or executed here because its dependency is unavailable. Native sampler grammar parsing, escaped source generation, natural/forced transitions and end-to-end repair remain live acceptance requirements. Existing security locks and thermal configuration unchanged. No repository publication or commit performed in this environment; the operator's local Git history is not included in the archive.
