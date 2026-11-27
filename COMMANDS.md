@@ -1,11 +1,17 @@
 # Commands
+
 ```bash
+brew install pkgconf json-c
+ollama create cat-ai-advanced-eco -f models/Modelfile.advanced-eco
 bash scripts/build.sh
 bash scripts/test.sh
-bash scripts/run.sh
-bash scripts/run.sh --profile eco
-bash scripts/run.sh --profile reasoning
-bash scripts/run.sh --profile advanced
 bash scripts/run.sh --help
+bash scripts/run.sh --status
+bash scripts/run.sh --models
+bash scripts/run.sh --prompt 'Explain RAII in C++ in five sentences.'
+bash scripts/run.sh --profile balanced --prompt 'Explain RAII.'
+bash scripts/run.sh --no-color --status
+bash scripts/run.sh --unload
 ```
-Build uses at most two parallel jobs. Tests need no Ollama server. On macOS, install command line tools with `xcode-select --install` if needed. Install CMake separately if unavailable.
+
+Run `ollama serve` in a separate terminal if needed. Ctrl+C cancels the client request; verify server-side stop with `ollama ps` and use `ollama stop cat-ai-advanced-eco` if necessary. Completed requests use keep_alive=0. Requests are non-streaming; no chat history yet. To run the optional mock HTTP test, stop Ollama first so port 11434 is free, then run `python3 tests/mock_http_test.py` from the root (after building). Restart Ollama afterwards.

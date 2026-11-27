@@ -1,18 +1,15 @@
-#include "catai/Profile.hpp"
+#include "catai/OllamaClient.hpp"
+#include "catai/TerminalStyle.hpp"
 #include <iostream>
-#include <string_view>
-int main(int argc, char** argv) {
-    const auto* profile = &catai::default_profile();
-    if (argc == 2 && std::string_view(argv[1]) == "--help") {
-        std::cout << "Usage: catai [--profile eco|balanced|reasoning|advanced]\n";
-        return 0;
-    }
-    if (argc == 3 && std::string_view(argv[1]) == "--profile") {
-        profile = catai::find_profile(argv[2]);
-        if (!profile) { std::cerr << "Unknown profile\n"; return 2; }
-    } else if (argc != 1) { std::cerr << "Invalid arguments; use --help\n"; return 2; }
-    std::cout << "CatAI 0.1.0 | P0-001\nProfile: " << profile->name
-              << "\nModel: " << profile->model << "\nContext: " << profile->context
-              << "\nMax tokens: " << profile->max_tokens << "\nThreads: " << profile->threads
-              << "\nBatch: " << profile->batch << "\nInference: not implemented (P0-002)\n";
+#include <csignal>
+#include <cstdlib>
+#include <unistd.h>
+namespace { volatile std::sig_atomic_t interrupted=0; void interrupt(int){interrupted=1;} }
+int main(int argc,char** argv){
+    const auto* profile=&catai::default_profile();bool color=isatty(STDOUT_FILENO)&&!std::getenv("NO_COLOR");std::string action,prompt;
+    for(int i=1;i<argc;++i){std::string_view arg=argv[i];if(arg=="--help"){std::cout<<"Usage: catai [--profile eco|balanced|reasoning|advanced|advanced-eco] [--no-color] [--models|--status|--unload|--prompt TEXT]\n";return 0;}if(arg=="--no-color"){color=false;continue;}if(arg=="--profile"&&i+1<argc){profile=catai::find_profile(argv[++i]);if(!profile){std::cerr<<"Unknown profile\n";return 2;}continue;}if(action.empty()&&(arg=="--models"||arg=="--status"||arg=="--unload"||arg=="--prompt")){action=arg;if(arg=="--prompt"){if(i+1>=argc){std::cerr<<"Missing prompt\n";return 2;}prompt=argv[++i];}continue;}std::cerr<<"Invalid arguments; use --help\n";return 2;}
+    using catai::Tone;auto paint=[&](std::string_view s,Tone t){return catai::style(s,t,color);};
+    std::cout<<paint("CatAI 0.2.0 | P0-002",Tone::Blue)<<"\nProfile: "<<profile->name<<"\nModel: "<<profile->model<<"\nContext: "<<profile->context<<"\nMax tokens: "<<profile->max_tokens<<"\nThreads: "<<profile->threads<<"\nBatch: "<<profile->batch<<"\nThermal: not monitored (P0-003)\n";
+    if(action.empty())return 0;
+    try{catai::OllamaClient client;if(action=="--models"||action=="--status"){auto models=client.models();std::cout<<paint("Ollama connected",Tone::Green)<<'\n';for(auto& m:models)std::cout<<catai::safe_text(m)<<'\n';return 0;}if(action=="--unload"){client.unload(*profile);std::cout<<paint("Unload request completed",Tone::Green)<<'\n';return 0;}if(prompt.empty())throw std::runtime_error("Empty prompt");std::signal(SIGINT,interrupt);std::cout<<paint("Generating... Ctrl+C to cancel",Tone::Yellow)<<std::endl;auto result=client.generate(*profile,prompt,[]{return interrupted!=0;});std::cout<<paint("Cat AI >",Tone::Purple)<<'\n'<<catai::safe_text(result.text)<<'\n';if(result.reason=="length")std::cout<<paint("Token limit reached; answer may be incomplete",Tone::Yellow)<<'\n';std::cout<<paint("Tokens: "+std::to_string(result.tokens)+" | tok/s: "+std::to_string(result.tokens_per_second())+" | total ms: "+std::to_string(result.total_ns/1000000)+" | load ms: "+std::to_string(result.load_ns/1000000),Tone::Grey)<<'\n';return 0;}catch(const catai::Cancelled&){std::cerr<<"Cancelled locally; backend termination not independently confirmed.\n";return 130;}catch(const std::exception& e){std::cerr<<catai::safe_text(e.what())<<'\n';return 1;}
 }

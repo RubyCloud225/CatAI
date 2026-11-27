@@ -1,17 +1,19 @@
 # CatAI P0 checklist
-- [x] P0-001.01 C++20 CMake scaffold
-- [x] P0-001.02 Typed model profiles and CLI validation
-- [x] P0-001.03 Build, test and run scripts
-- [x] P0-001.04 Initial CTest coverage
-- [ ] P0-001.05 macOS build and test acceptance
-- [ ] P0-002 Ollama client: local endpoint, error handling, model availability, request options
-- [ ] P0-003 Interactive terminal and streaming, cancellation
-- [ ] P0-004 Model lifecycle and unloading
-- [ ] P0-005 macOS thermal state monitoring (Objective-C++)
-- [ ] P0-006 Resource controller: single request, thermal admission, cancellation, cooldown
-- [ ] P0-007 Model selection and explicit escalation
-- [ ] P0-008 Bounded conversation history
-- [ ] P0-009 User-authorised source and repository context
-- [ ] P0-010 Repeatable active inference benchmarks: power, thermal state, latency, throughput and correctness
-
-GPU power caps and token pacing are not assumed to be available through Ollama. Validate actual behaviour before claiming thermal improvement.
+- [x] P0-001 Project initialisation and native macOS acceptance (5/5)
+- [x] P0-002.01 HTTP/JSON dependencies (libcurl/json-c)
+- [x] P0-002.02 Backend interface
+- [x] P0-002.03 Ollama HTTP client, local endpoint only
+- [x] P0-002.04 Connectivity check and model discovery
+- [x] P0-002.05 Profile option mapping, Advanced Eco default
+- [x] P0-002.06 Single-request inference and metrics
+- [x] P0-002.07 Client cancellation and unload request
+- [x] P0-002.08 ANSI colour and no-colour mode
+- [x] P0-002.09 Linux regression and mock HTTP tests
+- [ ] P0-002.10 Native macOS / live Ollama acceptance, verify server-side cancellation
+- [ ] P0-003 Native macOS thermal monitoring
+- [ ] P0-004 Resource control, cancellation, cooldown
+- [ ] P0-005 Interactive streaming and syntax highlighting
+- [ ] P0-006 Model switching and lifecycle
+- [ ] P0-007 Conversation history
+- [ ] P0-008 User-authorised source file context
+- [ ] P0-009 Active thermal and quality benchmarks

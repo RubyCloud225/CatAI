@@ -1,0 +1,6 @@
+FROM deepseek-r1:14b
+PARAMETER num_ctx 2048
+PARAMETER num_predict 1024
+PARAMETER num_thread 2
+PARAMETER num_batch 32
+PARAMETER temperature 0.6

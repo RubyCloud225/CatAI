@@ -4,7 +4,7 @@
 int main() {
     int failures = 0;
     auto check = [&](bool ok, const char* msg) { if (!ok) { ++failures; std::cerr << msg << '\n'; } };
-    check(catai::default_profile().name == "balanced", "Default must be balanced");
+    check(catai::default_profile().name == "advanced-eco", "Default must be advanced-eco");
     check(catai::find_profile("invalid") == nullptr, "Unknown profile must fail");
     check(catai::find_profile("") == nullptr, "Empty profile must fail");
     std::set<std::string_view> names;

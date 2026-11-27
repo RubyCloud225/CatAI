@@ -1,11 +1,7 @@
 # CatAI
-Local, resource-aware engineering assistant for macOS, using C++20 and a planned Ollama backend. P0-001 is a buildable CLI scaffold only. No inference, network requests, or thermal control occurs yet.
 
-## Prerequisites
-CMake 3.20+, C++20 compiler (on macOS: Xcode Command Line Tools). Ollama is needed starting at P0-002, not for this scaffold.
+Lightweight local developer assistant, C++20, Ollama loopback API. P0-002 adds one-shot inference; no active thermal control yet. The default Advanced Eco profile uses DeepSeek-R1 14B with bounded context and output, not a hardware power cap.
 
-## Quick start
-See COMMANDS.md. Default profile is Qwen Coder 7B. Profiles use the existing local Ollama aliases; their settings are proposed request defaults, not enforced hardware limits. Model aliases and existing Modelfiles need not be overwritten.
+macOS dependencies: `brew install pkgconf json-c` (uses system libcurl if discoverable). Linux: pkg-config, libcurl development package, json-c development package, CMake and C++20 compiler. See COMMANDS.md. No Python runtime required; optional mock HTTP test uses Python 3 standard library only.
 
-## Architecture
-Profile registry -> CLI -> planned Ollama client -> planned thermal/resource controller. macOS monitoring will use Objective-C++ only when implemented. No automatic execution of generated code is planned without isolation and user control.
+Only the local HTTP endpoint 127.0.0.1:11434 is used; no redirects or proxies. Use local downloaded model aliases. Model content is not executed. Source is not published; licence selection deferred.
