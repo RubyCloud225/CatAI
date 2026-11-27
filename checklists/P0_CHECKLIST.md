@@ -9,8 +9,13 @@
 - [x] P0-002.07 Client cancellation and unload request
 - [x] P0-002.08 ANSI colour and no-colour mode
 - [x] P0-002.09 Linux regression and mock HTTP tests
-- [ ] P0-002.10 Native macOS / live Ollama acceptance, verify server-side cancellation
-- [ ] P0-003 Native macOS thermal monitoring
+- [x] P0-002.10 Native macOS / live Ollama inference acceptance (7/7)
+- [ ] P0-002.11 Live server-side cancellation verification
+- [x] P0-003.01 Abstract thermal provider and native Objective-C++ implementation
+- [x] P0-003.02 Continuous polling and transition diagnostics
+- [x] P0-003.03 Coloured thermal states and unavailable fallback
+- [x] P0-003.04 Deterministic transition tests and Linux regression
+- [ ] P0-003.05 Native macOS acceptance
 - [ ] P0-004 Resource control, cancellation, cooldown
 - [ ] P0-005 Interactive streaming and syntax highlighting
 - [ ] P0-006 Model switching and lifecycle
