@@ -4,7 +4,7 @@
 
 CatAI is a lightweight C++20 terminal assistant designed to make capable local language models practical on everyday development machines. Rather than maximising inference throughput, it aims to preserve model capability while controlling computational demand, thermal pressure and interference with other workloads.
 
-**Development status:** v0.4.4 (P0-004C.1) · Experimental · macOS Apple Silicon is the primary target.
+**Development status:** v0.5.0 (P0-005) · Experimental · macOS Apple Silicon is the primary target.
 
 ## Features
 
@@ -16,7 +16,7 @@ CatAI is a lightweight C++20 terminal assistant designed to make capable local l
 - Coloured terminal diagnostics, separately displayed model-generated reasoning and performance statistics.
 - Cancellable single-request inference without a paid inference API.
 
-Interactive chat, live streaming, syntax highlighting, repository tools and sandboxed execution are planned, not currently available.
+Interactive text sessions, live direct-backend reasoning and answer streaming, basic fenced-code highlighting and direct-model reuse are implemented in source. Native acceptance is pending. Ollama replies remain buffered; prompts are independent until conversation history is implemented. Repository tools and sandboxed execution remain planned.
 
 ## Why CatAI?
 
@@ -82,6 +82,14 @@ If the model alias is not loaded, the stop command may be unnecessary. You can a
 
 Use `--rate 10` for a more conservative pacing target, `--hide-thinking` to hide generated reasoning, or `--no-color` for plain output. The reasoning toggle changes presentation, not the reasoning compute budget. Ctrl+C requests cancellation.
 
+### Interactive terminal (P0-005)
+
+```bash
+bash scripts/run.sh --profile advanced-eco --gguf "$MODEL" --rate 15 --interactive
+```
+
+Type a prompt and press Enter. `/help` lists local commands, `/thinking off` hides generated reasoning, `/rate 10` changes direct pacing, `/unload` releases cached model weights, `/security` displays the current restrictions, and `/exit` closes the session. Ctrl+C requests cancellation. Direct model weights are reused between prompts, but each prompt gets a fresh context. Basic fenced-code highlighting supports common C/C++/Rust/Python tokens; it is not a full parser. Model text is sanitised before rendering. No model-directed commands are dispatched. The native process remains unsandboxed. Thermal monitoring runs during inference; cooldowns persist within the session, not across unrelated processes. Idle memory pressure management and multi-turn context remain future work.
+
 ### Ollama fallback
 
 ```bash
@@ -144,16 +152,47 @@ Design requirements: least privilege, default deny, no model-controlled permissi
 | P0-004 | Reactive resource policy | Native regression suite passed |
 | P0-004A/B | CPU-only and hybrid experiments | Live observations recorded |
 | P0-004C/C.1 | Direct pacing, startup header and reasoning display | Live Mac inference and presentation validated |
-| P0-005 | Interactive terminal, live reasoning/answer streams and code colours | Planned |
+| P0-005 | Interactive terminal, live direct reasoning/answer streams and basic code colours | Linux core tests passed; native direct build pending |
+| P0-005.1 | Adaptive reasoning and token budgets | Linux core validated; native direct backend pending |
 | P0-006 | OpenShell and capability-based permission boundaries | Planned |
 | P0-007 | Conversation history | Planned |
 | P0-008 | Approved repository/file awareness | Planned; gated on sandbox validation |
 | P0-009 | Sustained thermal, quality and energy benchmarks | Planned |
 
-The latest reported Linux suite contains 21 regression tests and seven mock HTTP checks; the latest explicitly reported native CTest suite contains 10 tests. Sustained thermal benchmarking, native regression rerun and end-to-end thermal-triggered cancellation remain open. See [STATUS.md](STATUS.md) for implementation records.
+The latest reported Linux suite contains 23 regression tests and eight mock HTTP checks; the latest explicitly reported native CTest suite contains 10 tests. Sustained thermal benchmarking, native regression rerun and end-to-end thermal-triggered cancellation remain open. See [STATUS.md](STATUS.md) for implementation records.
 
 ## Contributing and licence
 
 CatAI is currently a private development project with potential for an open-source release. A licence has not yet been selected; this README does not grant redistribution rights. An MIT licence for original application code is under consideration. Third-party libraries and model weights retain their own licences; review their terms separately before redistribution. Model weights are not bundled with CatAI.
 
 Keep changes small, run regression tests, and document hardware, model version, configuration and measured results when making performance claims. CatAI is independent of MAHQ and does not contain its proprietary algorithms.
+
+## Adaptive reasoning (P0-005.1)
+
+The direct DeepSeek GGUF backend defaults to Balanced; all modes retain the same 14B model and configured pacing.
+
+| Mode | Reasoning cap | Answer cap | Context |
+|---|---:|---:|---:|
+| Direct | 0 | 2048 | 4096 |
+| Balanced | 512 | 4096 | 8192 |
+| Deep | 2048 | 4096 | 16384 |
+| Research | 4096 | 8192 | 32768 |
+
+Use `/reasoning balanced`, `/budget 4096`, `/context 8192`, `/status` and `/report`. Mode changes reset manual overrides. The limits count sampled tokens, not injected delimiter tokens; all tokens consume context. Counts are attributed by phase at token boundaries. The thermal controller may lower the effective budget. The experimental forced transition changes the model context and may affect quality; native validation is outstanding. Higher context sizes require memory testing. The report is session-local, not a power measurement. See COMMANDS.md for details.
+
+## P0-005.2 adaptive control
+Direct GGUF inference pauses at synchronized decode boundaries after 45 seconds of work for 5 seconds, retaining its context. After two pauses the target is capped at 12 t/s; non-nominal pressure caps it at 8 t/s. Serious/critical cancellation remains active. Timing is not a hard deadline for an individual decode or model load. Balanced now allows 1024 reasoning + 4096 answer tokens. Exact repeated token windows can trigger the existing closing-delimiter injection after at least 256 reasoning tokens; semantic paraphrases may evade detection and false positives are possible. This is not a quality guarantee. `/status` shows configuration; `/report save` writes aggregate metrics and sampled thermal transitions to reports/ in the working directory, without prompt text. Cooling totals exclude failed/cancelled requests; total throughput includes pauses during generation. No measured power or temperature is inferred from thermal pressure.
+
+## v0.5.3
+Direct GGUF defaults to balanced thermal comfort (10 t/s, 20 s work, 15 s rest), independent of reasoning mode. `/comfort` switches profiles; `/power` exposes unprivileged process resource counters, not actual hardware power. Emergency thermal safeguards remain in place. For real power measurements, a user may independently run macOS powermetrics in another terminal. No model-controlled execution or file access is added.
+
+## v0.6.0 — P0-006A
+
+Default-deny capability state, `/security` and `/sandbox` locked diagnostics, operator-only OpenShell smoke probe and restrictive policy template. See [COMMANDS.md](COMMANDS.md) for the full current command reference and [security/README.md](security/README.md) for setup and acceptance gates. Native inference is unchanged and is not sandboxed. No model-controlled file or execution tools are enabled.
+
+## P0-006B — launcher and preliminary acceptance tooling
+- `bash start.sh` launches the existing native direct backend with Balanced defaults, using local Ollama model metadata or `CATAI_GGUF` (absolute readable path). No builds, downloads or gateway startup.
+- `bash scripts/openshell_acceptance.sh catai-probe` extends the operator smoke probe with symlink/traversal write-denial checks. These may be denied by Unix permissions alone and are not proof of isolation. All capabilities remain locked; live Mac gateway, effective policy, readable canary, controlled network tests, host isolation, resource limits and failure-closed tests are outstanding.
+
+## P0-006C — Operator diagnostic broker
+Use `bash start.sh`, then `/sandbox status`, `/sandbox resources`, `/sandbox verify`, `/permissions`, `/audit`, `/audit save`. Review policy manually before diagnostics. Only the fixed disposable `catai-probe` is targeted. `/sandbox lock` disables further diagnostics until restart. Model-generated commands are never dispatched. See COMMANDS.md for exact restrictions and outstanding acceptance requirements. No compiler or repository access is enabled.

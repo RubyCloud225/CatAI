@@ -13,6 +13,6 @@ public:
     static InferenceResult parse_result(const std::string&);
     static std::vector<std::string> parse_models(const std::string&);
 private:
-    std::string request(const char* path, const std::string* body, Cancel cancel = {});
+    std::string request(const char* path, const std::string* body, Cancel cancel = {}, long timeout_ms = 600000);
 };
 }

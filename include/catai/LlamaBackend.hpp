@@ -1,0 +1,16 @@
+#pragma once
+#include "catai/InferenceBackend.hpp"
+#include <memory>
+namespace catai {
+class LlamaBackend final: public InferenceBackend {
+public:
+    LlamaBackend(std::string path,int rate);
+    ~LlamaBackend() override;
+    bool supports_streaming() const override {return true;}
+    bool set_rate(int rate) override {if(rate<1||rate>60)return false;rate_=rate;return true;}
+    std::vector<std::string> models() override {return {path_};}
+    InferenceResult generate(const Profile&,const std::string&,Cancel={}) override;
+    void unload(const Profile&) override;
+private: struct State; std::unique_ptr<State> state_; std::string path_; int rate_;
+};
+}
