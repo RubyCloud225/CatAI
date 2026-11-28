@@ -85,9 +85,16 @@ else
 fi
 '''
 
-def command(path, files):
+# Fixed benchmark assertions, separate from candidate source. No model-supplied harness.
+BENCHMARK_ASSERTIONS = r'''static_assert(catai::total_duration(catai::comfort_modes[0]) == 35);
+static_assert(catai::total_duration(catai::comfort_modes[1]) == 35);
+static_assert(catai::total_duration(catai::comfort_modes[2]) == 50);
+static_assert(catai::total_duration(catai::Comfort{"synthetic", 99, 7, 11}) == 18);
+'''
+
+def command(path, files, *, benchmark=False):
     if not SNAPSHOT.fullmatch(path) or set(files) != set(ALLOWED): raise ValueError('Invalid snapshot')
-    return ['sandbox','exec','-n',SANDBOX,'--timeout','60','--no-tty','--','/bin/bash','-c',SCRIPT,'catai-compile',path,*(digest(files[n]) for n in ALLOWED),HARNESS]
+    return ['sandbox','exec','-n',SANDBOX,'--timeout','60','--no-tty','--','/bin/bash','-c',SCRIPT,'catai-compile',path,*(digest(files[n]) for n in ALLOWED),HARNESS + (BENCHMARK_ASSERTIONS if benchmark else "")]
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__); ap.add_argument('snapshot'); args=ap.parse_args()

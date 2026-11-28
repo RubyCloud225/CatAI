@@ -138,3 +138,21 @@ Implemented in-memory task/target/candidate lineage, two-attempt budget, previou
 ## P0-009C.4 — grammar-constrained amendments (0.9.4)
 
 41/41 C++ core tests passed on Linux with CATAI_LLAMA=OFF, including boundary tests; Python discovery: 46 tests, 45 passed and one macOS-specific skip. Pinned Comfort.hpp and Profile.hpp hashes unchanged. The optional llama.cpp source was amended but not compiled or executed here because its dependency is unavailable. Native sampler grammar parsing, escaped source generation, natural/forced transitions and end-to-end repair remain live acceptance requirements. Existing security locks and thermal configuration unchanged. No repository publication or commit performed in this environment; the operator's local Git history is not included in the archive.
+
+## P0-009C.5 — Correction integrity (0.9.5)
+
+- No-change classification with exact byte hashes; normal review still displays hashes.
+- Preserve failed source token and diagnostics across recoverable rejection; explicit discard required; no retry budget replenishment.
+- Bounded failed input history and first-error heuristic for repair prompt; no semantic strategy classifier.
+- Existing source fixtures, grammar sampler, thermal controls and runtime lock unchanged.
+- Live native Metal/OpenShell repair benchmark remains outstanding; full security acceptance remains outstanding.
+
+A correction that recreates an exact previously failed two-file hash combination is rejected during validation, before upload. This detects byte-identical regressions, not semantically equivalent solutions.
+
+Development validation: 41/41 CTest checks passed (Linux, optional llama.cpp backend disabled); Python unittest discovery ran 49 tests, 48 passed and 1 macOS-only test skipped; 10/10 mock HTTP checks passed after correcting an outdated version-banner expectation. Native llama.cpp/Metal and real OpenShell were not available for this build.
+
+## P0-009C.6 — Controlled fault injection (0.9.6)
+
+Fixed, pinned two-header benchmark preparation integrated with existing patch approval and repair lineage. No model inference is used to inject the defect. No runtime permission or thermal changes. Native live benchmark pending.
+
+Development validation: Linux CATAI_LLAMA=OFF Debug build, 41/41 CTest checks passed; Python discovery 54 tests, 53 passed and 1 macOS-specific skip. Actual native compiler fixture checks cover the intentional misspelling, corrected function, wrong return value, and missing function. Fixed benchmark compile-time checks are injected by the trusted compile harness, not the model. Live native GGUF/Metal and OpenShell repair benchmark pending.

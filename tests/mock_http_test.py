@@ -1,5 +1,5 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-import subprocess, threading, json, time, signal, tempfile, sys
+import subprocess, threading, json, time, signal, tempfile, sys, re
 from pathlib import Path
 binary=str(Path(sys.argv[1] if len(sys.argv)>1 else 'build/catai').resolve()); started=threading.Event()
 seen_prompts=[]
@@ -25,7 +25,7 @@ try:
     for flags,show in [([],True),(['--show-thinking'],True),(['--hide-thinking'],False)]:
         p=subprocess.run([binary,'--prompt','test','--no-color',*flags],capture_output=True,text=True,timeout=5)
         assert p.returncode==0 and ('mock reasoning' in p.stdout)==show and 'mock answer' in p.stdout
-        assert p.stdout.startswith('CatAI 0.9.0') and ('\x1b' not in p.stdout)
+        assert re.match(r'^CatAI \d+\.\d+\.\d+ \| P0-',p.stdout) and ('\x1b' not in p.stdout)
         if show: assert p.stdout.index('mock reasoning') < p.stdout.index('mock answer')
         print('PASS reasoning visibility',flags)
     p=subprocess.run([binary,'--interactive','--no-color'],input='/security\n/thinking off\ntest\n/thinking on\ntest\n/report\n/exit\n',capture_output=True,text=True,timeout=15)

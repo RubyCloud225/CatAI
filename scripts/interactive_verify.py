@@ -11,7 +11,7 @@ from openshell_patch import unique_pairs
 
 def handle(req, read=c.read_snapshot, run=c.read_run, execute=c.bounded):
     op, path = req['op'], req['snapshot']
-    if op not in ('verify-prepare','compile','test','verify') or not isinstance(path,str) or not c.SNAPSHOT.fullmatch(path):
+    if op not in ('verify-prepare','compile','benchmark-compile','test','verify') or not isinstance(path,str) or not c.SNAPSHOT.fullmatch(path):
         raise ValueError('Invalid verification request')
     files=read(path,run)
     hashes=[c.digest(files[n]) for n in c.ALLOWED]
@@ -26,8 +26,8 @@ def handle(req, read=c.read_snapshot, run=c.read_run, execute=c.bounded):
     def result(status):
         if read(path,run)!=files: raise RuntimeError('Original snapshot changed')
         return dict(status=status,diagnostics='\n'.join(diagnostics)[:4096],review=review)
-    if op in ('compile','verify'):
-        code,out=execute(c.command(path,files)); diagnostics.append(out)
+    if op in ('compile','benchmark-compile','verify'):
+        code,out=execute(c.command(path,files,benchmark=op=='benchmark-compile')); diagnostics.append(out)
         lines=out.splitlines()
         if code or lines.count('CATAI_COMPILE_STARTED')!=1 or lines.count('CATAI_COMPILE_COMPLETED')!=1:
             if (code==1 and lines.count('CATAI_COMPILE_STARTED')==1 and 'CATAI_COMPILE_COMPLETED' not in lines
@@ -36,7 +36,7 @@ def handle(req, read=c.read_snapshot, run=c.read_run, execute=c.bounded):
                     and not re.search(r'internal compiler error|killed signal|out of memory|cannot allocate memory|no space left|permission denied|resource temporarily unavailable',out,re.I)):
                 return result('compile-failed')
             raise RuntimeError('Compilation outcome unverified: '+out[:1000])
-        if op=='compile': return result('compiled')
+        if op in ('compile','benchmark-compile'): return result('compiled')
         if not pinned: return result('compiled-runtime-locked')
     code,out=execute(r.command(path,files,'baseline')); diagnostics.append(out)
     if not r.verified('baseline',code,out): raise RuntimeError('Regression outcome unverified: '+out[:1000])

@@ -255,3 +255,15 @@ Interactive `/compile`, `/test`, `/verify`, `/verify status`, `/diagnostics` and
 ## P0-009C.4 — constrained amendment output (0.9.4)
 
 The direct llama.cpp backend has a dedicated structured generation entry point and an answer-only GBNF sampler. Ordinary conversation and model reasoning retain the existing sampler. The grammar constrains the final response to replacement and explanation JSON strings; independent patch validation and operator approval remain mandatory. Non-whitespace bytes crossing the natural reasoning boundary cause safe rejection. No native write or arbitrary executable permission is added. Native llama.cpp/Metal acceptance remains pending; this is not a security-certified coding agent.
+
+## P0-009C.5 — Correction integrity (0.9.5)
+
+Exact target hashes are reported on repair preparation and on no-change validation. Recoverable rejection retains snapshot-bound feedback until the operator discards the proposal, allowing a remaining correction attempt without losing the original task. The budget remains two attempts. The repair prompt prioritises the first reported compiler error, includes bounded prior failed input/rejection evidence, and asks for a different local fix. This is heuristic feedback, not semantic equivalence checking or proof of correctness. Runtime execution remains checksum-pinned and locked for amended code.
+
+A correction that recreates an exact previously failed two-file hash combination is rejected during validation, before upload. This detects byte-identical regressions, not semantically equivalent solutions.
+
+### Controlled repair benchmark
+
+With the original pinned two-header snapshot selected and direct GGUF backend active, `/repair benchmark` prepares an intentionally broken `total_duration` function. Validate, review, approve the isolated patch, compile, and use `/repair run` to exercise the two-attempt repair workflow. See COMMANDS.md. Candidate runtime remains locked.
+
+The benchmark compile-only harness asserts expected duration for all three original presets and one synthetic profile. It does not execute generated binaries.

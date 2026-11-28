@@ -13,6 +13,13 @@ class VerifyTests(unittest.TestCase):
     def call(self,op,token='',execute=None): return v.handle(dict(op=op,snapshot=self.path,token=token),read=self.read,execute=execute or self.execute)
     def test_verify(self):
         p=self.call('verify-prepare'); self.assertEqual(self.call('verify',p['token'])['status'],'verified'); self.assertEqual(len(self.calls),2)
+    def test_benchmark_compile_fixed_harness_only(self):
+        self.files[v.c.ALLOWED[0]]+=b'\n'; p=self.call('verify-prepare')
+        self.assertEqual(p['runtime'],'locked')
+        self.assertEqual(self.call('benchmark-compile',p['token'])['status'],'compiled')
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.calls[0][-1],v.c.HARNESS+v.c.BENCHMARK_ASSERTIONS)
+        self.assertIn('== 18',self.calls[0][-1])
     def test_stale(self):
         p=self.call('verify-prepare'); self.files[v.c.ALLOWED[0]]+=b'\n'
         with self.assertRaises(ValueError): self.call('compile',p['token'])

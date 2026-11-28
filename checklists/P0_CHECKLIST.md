@@ -142,3 +142,12 @@ Reasoning is displayed separately by default after inference completes; `--hide-
 - [ ] Native macOS build and interactive baseline verification
 - [ ] Live genuine model correction benchmark
 - [ ] P0-009C.2 orchestration and full security acceptance
+
+### P0-009C.5 correction integrity
+- [x] Classify no-change proposals and show both source SHA-256 hashes.
+- [x] Retain the original task, failed fingerprint and diagnostics after recoverable proposal rejection.
+- [x] Preserve the two-attempt budget and reject previously failed exact source combinations before upload.
+- [x] Prioritise the first located compiler error and include bounded failed-input history in the correction prompt.
+- [x] Regression coverage for rejection, lineage, repeat detection and hash reporting.
+- [ ] Native Metal/OpenShell end-to-end correction benchmark.
+- [ ] Full sandbox security acceptance, runtime authorisation and cancellation enforcement (unchanged).

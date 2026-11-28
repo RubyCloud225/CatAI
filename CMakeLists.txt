@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CatAI VERSION 0.9.4 LANGUAGES CXX)
+project(CatAI VERSION 0.9.6 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -98,9 +98,9 @@ endif()
 
 if(BUILD_TESTING)
   add_test(NAME P0-004C1_thinking_flag COMMAND catai --show-thinking --no-color)
-  set_tests_properties(P0-004C1_thinking_flag PROPERTIES PASS_REGULAR_EXPRESSION "CatAI 0.9.4")
+  set_tests_properties(P0-004C1_thinking_flag PROPERTIES PASS_REGULAR_EXPRESSION "CatAI ${PROJECT_VERSION}")
   add_test(NAME P0-004C1_hide_thinking_flag COMMAND catai --hide-thinking --no-color)
-  set_tests_properties(P0-004C1_hide_thinking_flag PROPERTIES PASS_REGULAR_EXPRESSION "CatAI 0.9.4")
+  set_tests_properties(P0-004C1_hide_thinking_flag PROPERTIES PASS_REGULAR_EXPRESSION "CatAI ${PROJECT_VERSION}")
 endif()
 
 if(BUILD_TESTING)

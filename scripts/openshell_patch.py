@@ -31,6 +31,12 @@ def unique_pairs(pairs):
         result[k] = v
     return result
 
+class NoChange(ValueError):
+    def __init__(self, old, new):
+        super().__init__("No change")
+        self.original_sha256 = digest(old)
+        self.replacement_sha256 = digest(new)
+
 def parse(raw):
     if len(raw)>MAX_JSON: raise ValueError('Proposal too large')
     p=json.loads(raw.decode('utf-8'),object_pairs_hook=unique_pairs)
@@ -41,7 +47,7 @@ def parse(raw):
     if not isinstance(p['explanation'],str) or len(p['explanation'])>2048: raise ValueError('Invalid explanation')
     old,new=source_bytes(p['original']),source_bytes(p['replacement'])
     if digest(old)!=p['original_sha256']: raise ValueError('Original checksum mismatch')
-    if old==new: raise ValueError('No change')
+    if old==new: raise NoChange(old,new)
     return p,old,new
 
 def read_snapshot(path, run):

@@ -416,3 +416,19 @@ bash start.sh
 ```
 
 Publication (operator-owned local Git history): inspect `git status --short`, `git diff`, `git log --all --oneline`, `git log --all --name-only --format=` and review all historical content for private source, credentials, model weights and personal data before staging or pushing. `.gitignore` does not remove tracked content or historical secrets. Do not publish until native grammar acceptance and licence choice are reviewed.
+
+### P0-009C.5 — Repair integrity and failed-attempt feedback (0.9.5)
+
+No new commands. `/repair status` additionally shows the historical failed-source hashes when available. `/repair` prints the exact target source SHA-256 retrieved from OpenShell after the verification fingerprint is checked. `/patch validate` continues to show original/replacement hashes for valid edits and now reports both even when they are identical (`No change`). No-change and invalid model JSON are recoverable proposal rejections; neither permits upload.
+
+If a correction is rejected by `/patch validate`, inspect `/patch`, then use `/patch reject`. If the failed snapshot is unchanged and an attempt remains, `/repair run` may be used again with the same original task and compiler diagnostics. A new attempt is still charged for every correction inference started. The source fingerprint is rechecked before preparing, validating and applying. Repeatedly validating or discarding a rejected proposal never restores the attempt budget. At 2/2, stop; `/repair reset` clears the lineage and does not restore eligibility for an old failed candidate. New development tasks start a separate session. Gateway or source-binding failures still lock the broker.
+
+The prompt prioritises the first located compiler error (heuristic), includes bounded diagnostics and one previous failed input excerpt/rejection, and requests a different local strategy when needed. The full repair history is in memory only; no model-controlled execution, runtime permission changes or native writes. Grammar enforcement and thermal settings are unchanged. Existing pinned source files remain unchanged.
+
+A correction that recreates an exact previously failed two-file hash combination is rejected during validation, before upload. This detects byte-identical regressions, not semantically equivalent solutions.
+
+`/diagnostics clear` also clears the retained repair lineage and prior excerpts. A fresh task is required to start a new correction session.
+
+### P0-009C.6 — Controlled fault-injection benchmark
+
+`/repair benchmark` prepares a deterministic, intentionally broken `total_duration` amendment against the original two checksum-pinned headers. Requires a fresh selected baseline snapshot and direct GGUF backend. No inference or upload occurs during preparation. The exact fixture is `inline constexpr int total_duration(const Comfort& c) { return c.work + c.resst; }` (nonexistent member). The source token binds both baseline hashes; the original snapshot remains unchanged. Use `/patch`, `/patch validate`, `/patch diff`, `/patch apply` (approve `PATCH`), `/compile` (approve `VERIFY`), `/repair status`, `/repair run`. Review each correction and approve `PATCH` and `VERIFY` separately. Stop at two attempts. Runtime execution remains locked. While benchmark lineage is active, `/compile` (or `/verify`, compile-only) uses a fixed independent harness that also checks `total_duration` for all three presets and a synthetic profile. Deleting the function or returning the wrong values fails compilation. Inspect the final diff for preservation of unrelated code; these checks are not full behavioural verification. Use `/verify status`, `/repair status`, `/diagnostics`, `/report` and `/power` to record results. No native source modification or automatic model permissions.
