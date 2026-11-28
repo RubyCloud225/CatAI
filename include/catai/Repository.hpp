@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include "catai/ContextSelection.hpp"
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -81,6 +82,7 @@ public:
     }
     const std::string& name()const{return name_;}const std::string& context()const{return context_;}
     void clear_context(){context_.clear();excerpts_.clear();}
+    ContextSelection ranked_context(std::string_view request,size_t allowance)const{return select_context(excerpts_,request,allowance);}
     std::string context_for(size_t allowance)const{
         std::string result;
         for(auto it=excerpts_.rbegin();it!=excerpts_.rend();++it){if(it->size()>allowance-result.size())break;result=*it+result;}

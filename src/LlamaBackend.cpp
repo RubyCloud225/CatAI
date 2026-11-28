@@ -5,6 +5,7 @@
 #include "catai/ReasoningBudget.hpp"
 #include <llama.h>
 #include "catai/AdaptiveControl.hpp"
+#include "catai/ReasoningProgress.hpp"
 #include <iostream>
 #include <memory>
 #include <limits>
@@ -64,7 +65,7 @@ InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& 
     if(n<=0||n>=p.context)throw std::runtime_error("Prompt exceeds context");
     AdaptivePolicy policy{p.interval_seconds,p.cooling_seconds,p.adaptive_pacing,p.detect_stagnation};
     CoolingSchedule schedule(policy,Clock::now());
-    RepetitionDetector repetition;bool stagnant=false;
+    RepetitionDetector repetition;ReasoningProgress progress;bool stagnant=false;
     auto checkpoint=[&]{
         check();
         if(schedule.due(Clock::now())){
@@ -96,7 +97,7 @@ InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& 
     auto sampler=make_sampler(false);
     SamplerPtr answer_sampler(nullptr,llama_sampler_free);
     if(structured)answer_sampler=make_sampler(true);
-    auto eval=Clock::now(); std::string output; ThinkSplitter splitter([&](bool thinking,std::string_view text){if(stream_&&(!thinking||!direct))stream_(thinking,text);});
+    auto eval=Clock::now(); std::string output; ThinkSplitter splitter([&](bool thinking,std::string_view text){if(thinking&&!direct&&policy.stagnation)progress.feed(text);if(stream_&&(!thinking||!direct))stream_(thinking,text);});
     if(direct){output="</think>\n";splitter.feed(output);}
     const int budget=generation_capacity(p,n);
     r.reason="length";
@@ -131,7 +132,7 @@ InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& 
     }
     if(r.reason=="length"&&occupied>=p.context)r.reason="context_limit";
     else if(r.reason=="length"&&p.answer_tokens>=0&&r.answer_count>=p.answer_tokens)r.reason="answer_limit";
-    splitter.finish();check();r.evaluation_ns=ns(Clock::now()-eval);r.total_ns=ns(Clock::now()-start);
+    splitter.finish();r.progress_windows=progress.windows();r.progress_alerts=progress.alerts();r.progress_similarity=progress.similarity();check();r.evaluation_ns=ns(Clock::now()-eval);r.total_ns=ns(Clock::now()-start);
     auto end=output.find("</think>");if(end!=std::string::npos){r.thinking=output.substr(0,end);r.text=output.substr(end+8);}else{r.thinking=output;r.text="No final answer produced within the reasoning budget.";}
     return r;
 }

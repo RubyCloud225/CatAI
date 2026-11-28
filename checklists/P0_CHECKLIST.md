@@ -151,3 +151,13 @@ Reasoning is displayed separately by default after inference completes; `--hide-
 - [x] Regression coverage for rejection, lineage, repeat detection and hash reporting.
 - [ ] Native Metal/OpenShell end-to-end correction benchmark.
 - [ ] Full sandbox security acceptance, runtime authorisation and cancellation enforcement (unchanged).
+
+## P0-010.1 — Task complexity classification
+
+- [x] Typed task and complexity categories.
+- [x] Bounded deterministic classification and conservative fallback.
+- [x] Trusted patch/repair category routing.
+- [x] Advisory-only reporting and `/classify` preview.
+- [x] Unit and command regression fixtures.
+- [ ] Native task classification acceptance.
+- [ ] Accuracy comparison and adaptive budget activation (P0-010.2).

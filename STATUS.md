@@ -156,3 +156,30 @@ Development validation: 41/41 CTest checks passed (Linux, optional llama.cpp bac
 Fixed, pinned two-header benchmark preparation integrated with existing patch approval and repair lineage. No model inference is used to inject the defect. No runtime permission or thermal changes. Native live benchmark pending.
 
 Development validation: Linux CATAI_LLAMA=OFF Debug build, 41/41 CTest checks passed; Python discovery 54 tests, 53 passed and 1 macOS-specific skip. Actual native compiler fixture checks cover the intentional misspelling, corrected function, wrong return value, and missing function. Fixed benchmark compile-time checks are injected by the trusted compile harness, not the model. Live native GGUF/Metal and OpenShell repair benchmark pending.
+
+## P0-010.1 — Advisory task classification
+
+- Owner reports successful v0.9.6 live recursive feedback benchmark; exact token metrics not supplied.
+- Deterministic bounded keyword classifier and trusted patch/repair dispatch classification implemented. No budget mutation, no additional inference or permissions.
+- Native classification and accuracy comparison pending; adaptive allocation deferred to P0-010.2.
+
+- Linux CTest: 43/43; Python: 53 passed, one platform skip. Optional direct llama.cpp backend not built.
+
+## P0-010.2 (v0.10.1)
+Opt-in adaptive reasoning caps for simple conversation (256/1024) and source explanation (512/2048); coding and uncertain tasks retain existing profile. Native GGUF acceptance pending. No new runtime execution permission.
+
+## P0-010.3 (v0.10.2)
+- Bounded advisory lexical repetition telemetry, integrated with reasoning stream; no new stopping policy.
+- Linux core regression: 45 tests passed. Native llama.cpp/Metal integration pending.
+- Fixed 40-word windows, four-window history, two consecutive overlaps >=60% trigger an alert.
+- No change to thermal, patch, repair, or sandbox policies. Semantic repetition and code correctness are not certified by this signal.
+
+## P0-010.4 — Adaptive context selection
+- Linux Debug build without llama.cpp: 46/46 CTest passed; Python 54 tests, one platform skip; interactive status/on/preview smoke check passed with zero requests.
+- Opt-in only; case-insensitive identifier scoring, exact duplicate removal, whole-excerpt byte ceiling and recency fallback. Native direct GGUF acceptance and quality benchmarks pending. No semantic retrieval or actual token counting introduced. Patch/repair path unchanged; pinned headers retain original SHA-256 values.
+
+## P0-010.5 — Independent FIFO benchmark
+- Fixed C++20 API: bool enqueue(int), optional<int> dequeue(), void close().
+- Six behavioural checks covering order/drain, post-close rejection, negative data, repeated close, consumer wake and concurrent delivery.
+- Fixed compile-error and behavior-error fixtures; six offline Python tests passed.
+- Remote execution of pinned fixtures only; native OpenShell acceptance pending. Generated candidates remain locked. Concurrent delivery test is a finite stress test, not proof of race freedom; wake test is scheduling-sensitive.

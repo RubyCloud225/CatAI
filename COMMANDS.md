@@ -1,4 +1,4 @@
-# CatAI command reference — v0.9.2 (P0-009C.1)
+# CatAI command reference — v0.10.4 (P0-010.5)
 
 This root file is the canonical reference for implemented commands. Type `/help` inside CatAI for the short list. Shell commands below are typed into your terminal, not into the model prompt.
 
@@ -432,3 +432,46 @@ A correction that recreates an exact previously failed two-file hash combination
 ### P0-009C.6 — Controlled fault-injection benchmark
 
 `/repair benchmark` prepares a deterministic, intentionally broken `total_duration` amendment against the original two checksum-pinned headers. Requires a fresh selected baseline snapshot and direct GGUF backend. No inference or upload occurs during preparation. The exact fixture is `inline constexpr int total_duration(const Comfort& c) { return c.work + c.resst; }` (nonexistent member). The source token binds both baseline hashes; the original snapshot remains unchanged. Use `/patch`, `/patch validate`, `/patch diff`, `/patch apply` (approve `PATCH`), `/compile` (approve `VERIFY`), `/repair status`, `/repair run`. Review each correction and approve `PATCH` and `VERIFY` separately. Stop at two attempts. Runtime execution remains locked. While benchmark lineage is active, `/compile` (or `/verify`, compile-only) uses a fixed independent harness that also checks `total_duration` for all three presets and a synthetic profile. Deleting the function or returning the wrong values fails compilation. Inspect the final diff for preservation of unrelated code; these checks are not full behavioural verification. Use `/verify status`, `/repair status`, `/diagnostics`, `/report` and `/power` to record results. No native source modification or automatic model permissions.
+
+### P0-010.1 — Advisory task classification
+
+- `/classify` displays the last admitted inference request assessment (or `none`).
+- `/classify TEXT` previews a classification of standalone text without inference, repository context, or changing the last assessment.
+- An automatic `[task]` line precedes inference. Structured patch and repair classification uses trusted command state and the original task, not the generated JSON or injected diagnostic text.
+- Suggested reasoning tokens (256/512/1024) are advisory only, not effective token limits. `/reasoning`, `/budget`, `/context` and all thermal controls retain existing behaviour. Ollama budgets remain backend-managed. No new permissions or persistence.
+
+Examples: `/classify What is FIFO?`, `/classify Write a C++ class`, `/classify Write a thread-safe FIFO queue`.
+
+### P0-010.2 — Adaptive reasoning (direct GGUF only)
+
+- `/adaptive reasoning on` — opt in to per-request caps for simple conversation and source explanation.
+- `/adaptive reasoning off` — restore the selected profile.
+- `/adaptive reasoning status` — display mode and last allocation (ceilings, not consumed tokens).
+- Explicit `/reasoning MODE` or `/budget N` disables adaptive reasoning. Context, thermal pacing and coding/patch/repair budgets remain unchanged.
+
+### P0-010.3 — Advisory reasoning progress (direct GGUF)
+
+`/stagnation on` enables the existing exact-token detector and the new advisory lexical detector. `/stagnation off` disables both. The new detector does not force a transition or change budgets. After inference, `[progress]` reports completed 40-word windows, peak adjacent-word-pair overlap against the previous four windows, and alerts (two consecutive windows with at least 60% overlap). `/report` includes session lexical alerts. Only reasoning text is examined; no raw text is persisted by this detector. Short reasoning may produce no complete windows. ASCII lexical overlap is not semantic equivalence or a measure of correctness.
+
+## P0-010.4 — Adaptive context selection
+
+- `/adaptive context on` — opt in to ranking existing operator-selected repository excerpts for ordinary direct GGUF inference.
+- `/adaptive context off` — restore existing recency-based selection (default).
+- `/adaptive context status` — show mode, without inference.
+- `/context preview TEXT` — show ranked excerpts under a 4096-byte ceiling, without inference; actual request allowance may be smaller.
+
+Ranking uses case-insensitive ASCII identifier matches, weighting source labels 4 and source text 1, with newest first for ties. Exact duplicate excerpts are removed. Whole excerpts are selected under the existing byte allowance (maximum 4096); unmatched excerpts can still be included if room permits. This is not semantic retrieval or a tokenizer-based budget. Patch/repair prompts and security policy are unchanged. No new files are read automatically.
+
+## Independent FIFO benchmark (P0-010.5)
+
+Terminal only; close CatAI inference before running. Review `benchmarks/fifo/queue.hpp` and `check.cpp`. Only checksum-pinned fixed fixtures execute, never model candidates.
+
+```bash
+python3 tests/test_fifo_benchmark.py
+python3 scripts/fifo_benchmark.py --local --case baseline
+python3 scripts/fifo_benchmark.py --case baseline
+python3 scripts/fifo_benchmark.py --case compile-error
+python3 scripts/fifo_benchmark.py --case behavior-error
+```
+
+Remote commands require reviewed restrictive `catai-dev` policy, authenticated gateway and explicit `FIFO` approval. Local mode is offline fixture testing, not security acceptance. Negative case success means the expected defect was detected. No arbitrary source paths accepted.

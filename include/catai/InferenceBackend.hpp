@@ -14,6 +14,7 @@ struct InferenceResult {
     bool forced_transition{}, stagnation_transition{};
     long long cooling_ns{};
     int cooling_cycles{}, final_rate{};
+    int progress_windows{}, progress_alerts{}, progress_similarity{};
     double tokens_per_second() const noexcept {
         return evaluation_ns > 0 ? static_cast<double>(tokens)*1e9 / static_cast<double>(evaluation_ns) : 0.;
     }

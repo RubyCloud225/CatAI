@@ -4,7 +4,7 @@
 
 CatAI is a lightweight C++20 terminal assistant designed to make capable local language models practical on everyday development machines. Rather than maximising inference throughput, it aims to preserve model capability while controlling computational demand, thermal pressure and interference with other workloads.
 
-**Development status:** v0.5.0 (P0-005) · Experimental · macOS Apple Silicon is the primary target.
+**Development status:** v0.10.0 (P0-010.1) · Experimental · macOS Apple Silicon is the primary target.
 
 ## Features
 
@@ -267,3 +267,19 @@ A correction that recreates an exact previously failed two-file hash combination
 With the original pinned two-header snapshot selected and direct GGUF backend active, `/repair benchmark` prepares an intentionally broken `total_duration` function. Validate, review, approve the isolated patch, compile, and use `/repair run` to exercise the two-attempt repair workflow. See COMMANDS.md. Candidate runtime remains locked.
 
 The benchmark compile-only harness asserts expected duration for all three original presets and one synthetic profile. It does not execute generated binaries.
+
+## P0-010.1 — Advisory classification
+
+CatAI reports a deterministic task category, estimated complexity and suggested reasoning budget before inference. `/classify TEXT` previews the policy without running the model. Recommendations do not change generation or thermal limits. Keyword heuristics can misclassify tasks; actual adaptive allocation is deferred until native comparison.
+
+Adaptive reasoning is opt-in via `/adaptive reasoning on` in the direct GGUF terminal. See COMMANDS.md. It is an efficiency heuristic, not a correctness guarantee.
+
+### Reasoning progress (v0.10.2)
+The direct GGUF backend reports advisory lexical repetition using bounded word-pair hashes. See COMMANDS.md. This is not semantic verification and does not change inference budgets or force early termination.
+
+### Adaptive context (v0.10.3)
+Opt-in lexical ranking of already selected source excerpts; `/context preview TEXT` previews selection without inference. See COMMANDS.md. No new model, filesystem permissions, or thermal changes.
+
+### Independent FIFO benchmark (v0.10.4)
+
+See `benchmarks/fifo/` for the reference and independent harness. Run `python3 tests/test_fifo_benchmark.py` for offline checks and see COMMANDS.md for operator-approved OpenShell runs. No model-generated executable is accepted. The benchmark checks a fixed API and does not certify arbitrary concurrent code.

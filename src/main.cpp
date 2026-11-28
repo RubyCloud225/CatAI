@@ -14,6 +14,8 @@
 #include "catai/ThermalMonitor.hpp"
 #include "catai/ResourceController.hpp"
 #include "catai/ReasoningBudget.hpp"
+#include "catai/TaskClassifier.hpp"
+#include "catai/AdaptiveReasoning.hpp"
 #include <atomic>
 #include <charconv>
 #include <algorithm>
@@ -51,7 +53,7 @@ int main(int argc,char** argv){
     std::string comfort_mode=rate_set?"custom":"balanced";
     std::string reasoning_mode=gguf.empty()?"backend-managed":"balanced";
     using catai::Tone;auto paint=[&](std::string_view s,Tone t){return catai::style(s,t,color);};
-    std::cout<<paint("CatAI 0.9.6 | P0-009C.6",Tone::Blue)<<"\nProfile: "<<profile->name<<"\nModel: "<<(gguf.empty()?std::string(profile->model):std::string("DeepSeek-R1 14B (local GGUF)"))<<"\nContext: "<<profile->context<<"\nMax tokens: "<<profile->max_tokens<<"\nThreads: "<<profile->threads<<"\nBatch: "<<profile->batch<<"\n";
+    std::cout<<paint("CatAI 0.10.4 | P0-010.5",Tone::Blue)<<"\nProfile: "<<profile->name<<"\nModel: "<<(gguf.empty()?std::string(profile->model):std::string("DeepSeek-R1 14B (local GGUF)"))<<"\nContext: "<<profile->context<<"\nMax tokens: "<<profile->max_tokens<<"\nThreads: "<<profile->threads<<"\nBatch: "<<profile->batch<<"\n";
     if(profile->cpu_only) std::cout<<paint("Backend preference: CPU only (verify with ollama ps)",Tone::Grey)<<'\n';
     if(profile->gpu_layers>=0) std::cout<<paint("Backend preference: "+std::to_string(profile->gpu_layers)+" GPU layers requested (verify with ollama ps)",Tone::Grey)<<'\n';
     if(!gguf.empty()) std::cout<<paint("Backend: llama.cpp | Target: "+std::to_string(rate)+" t/s",Tone::Blue)<<'\n';
@@ -85,10 +87,15 @@ int main(int argc,char** argv){
         catai::PatchSession patch;
         catai::RepairSession repair;
         bool patch_inference=false;
+        std::string last_assessment="none";
+        bool adaptive_reasoning=false;
+        bool adaptive_context=false;
+        std::string last_allocation="none";
+        auto describe_task=[](const catai::TaskAssessment& a){return std::string(catai::task_name(a.kind))+" | complexity: "+std::string(catai::complexity_name(a.complexity))+" | suggested reasoning: "+std::to_string(a.suggested_reasoning)+" | "+std::string(a.reason)+" | advisory only";};
         std::string verification_status="none", verification_path, diagnostics;
         auto next_allowed=Clock::time_point{};
         long long requests=0,completed=0,limited=0,cancelled=0,failed=0,tokens_total=0,reasoning_total=0,answer_total=0,injected_total=0,elapsed_ns=0;
-        long long cooling_total=0,cycles_total=0,stagnation_total=0;
+        long long cooling_total=0,cycles_total=0,stagnation_total=0,progress_total=0;
         std::vector<std::string> thermal_history;
         auto process_usage=[](std::ostream& out){struct rusage u{};if(getrusage(RUSAGE_SELF,&u)!=0){out<<"Process usage unavailable\n";return;}out<<"Process CPU seconds (lifetime): user "<<u.ru_utime.tv_sec+u.ru_utime.tv_usec/1e6<<" | system "<<u.ru_stime.tv_sec+u.ru_stime.tv_usec/1e6<<"\n";
 #ifdef __APPLE__
@@ -97,7 +104,7 @@ int main(int argc,char** argv){
         out<<"Peak process RSS KiB: "<<u.ru_maxrss<<'\n';
 #endif
         out<<"CPU/GPU watts, energy and physical temperature: not measured.\n";};
-        auto session_report=[&](std::ostream& out=std::cout){out<<"Session | requests: "<<requests<<" | complete: "<<completed<<" | limited: "<<limited<<" | cancelled: "<<cancelled<<" | failed: "<<failed<<"\nGenerated tokens: "<<tokens_total<<" | reasoning: "<<reasoning_total<<" | answer: "<<answer_total<<" | injected: "<<injected_total<<" | inference ms: "<<elapsed_ns/1000000<<'\n';if(gguf.empty())out<<"Reasoning/answer split unavailable for Ollama.\n";out<<"Intermediate cooling cycles: "<<cycles_total<<" | cooling ms: "<<cooling_total/1000000<<" | stagnation transitions: "<<stagnation_total<<"\nToken totals exclude cancelled/failed requests.\n";if(!gguf.empty())out<<"Current comfort: "<<comfort_mode<<" | rate: "<<rate<<" | work: "<<selected.interval_seconds<<" | rest: "<<selected.cooling_seconds<<"\n";process_usage(out);};
+        auto session_report=[&](std::ostream& out=std::cout){out<<"Session | requests: "<<requests<<" | complete: "<<completed<<" | limited: "<<limited<<" | cancelled: "<<cancelled<<" | failed: "<<failed<<"\nGenerated tokens: "<<tokens_total<<" | reasoning: "<<reasoning_total<<" | answer: "<<answer_total<<" | injected: "<<injected_total<<" | inference ms: "<<elapsed_ns/1000000<<'\n';if(gguf.empty())out<<"Reasoning/answer split unavailable for Ollama.\n";out<<"Intermediate cooling cycles: "<<cycles_total<<" | cooling ms: "<<cooling_total/1000000<<" | stagnation transitions: "<<stagnation_total<<" | lexical progress alerts: "<<progress_total<<"\nToken totals exclude cancelled/failed requests.\n";if(!gguf.empty())out<<"Current comfort: "<<comfort_mode<<" | rate: "<<rate<<" | work: "<<selected.interval_seconds<<" | rest: "<<selected.cooling_seconds<<"\n";process_usage(out);};
         auto run_request=[&]() -> int {
         ++requests; interrupted=0; thermal_cancel=false; emergency=false; fair_seen=false;
         try {
@@ -116,7 +123,12 @@ int main(int argc,char** argv){
                 state=monitor.sample(); controller.observe(state,Clock::now());
             }
         }
-        auto effective=controller.budget(*profile);
+        auto assessment=catai::classify_task(patch_inference?repair.task:prompt,!repo.context().empty(),patch_inference,patch_inference&&repair.in_flight);
+        last_assessment=describe_task(assessment);
+        std::cout<<paint("[task] "+last_assessment,Tone::Grey)<<'\n';
+        auto effective=controller.budget(catai::allocate_reasoning(*profile,assessment,adaptive_reasoning && !gguf.empty()));
+        last_allocation="reasoning: "+std::to_string(effective.reasoning_tokens)+" | answer: "+std::to_string(effective.answer_tokens)+" | total ceiling: "+std::to_string(effective.max_tokens);
+        if(!gguf.empty())std::cout<<"[allocation] "<<last_allocation<<" | adaptive: "<<(adaptive_reasoning?"on":"off")<<'\n';
         std::cout<<paint("[resource] Effective tokens: "+std::to_string(effective.max_tokens)+" | batch: "+std::to_string(effective.batch),Tone::Grey)<<std::endl;
         if(state==S::Unknown) std::cout<<paint("[resource] Thermal telemetry unavailable; restricted budget",Tone::Yellow)<<std::endl;
         std::cout<<paint("Generating... Ctrl+C to cancel",Tone::Yellow)<<std::endl;
@@ -137,6 +149,7 @@ int main(int argc,char** argv){
         if(interactive&&!patch_inference&&!repo.context().empty()){
             const auto room=static_cast<size_t>(spare)>prepared.size()+128?static_cast<size_t>(spare)-prepared.size()-128:0;
             auto chosen=gguf.empty()?std::string{}:repo.context_for(room);
+            if(adaptive_context&&!gguf.empty()){auto ranked=repo.ranked_context(prompt,room);chosen=std::move(ranked.text);std::cout<<"[context] selected: "<<ranked.selected<<" / "<<ranked.available<<" | duplicate excerpts: "<<ranked.duplicates<<" | lexical match: "<<(ranked.matched?"yes":"no; recency fallback")<<" | byte allowance: "<<room<<'\n';}
             if(!chosen.empty()){std::cout<<"[CatAI] Selected source bytes included: "<<chosen.size()<<" / "<<repo.context().size()<<'\n';prepared=chosen+"\nCurrent conversation/request:\n"+prepared;}
             else std::cout<<"[CatAI] Selected source omitted: "<<(gguf.empty()?"direct GGUF required":"context allowance")<<'\n';
         }
@@ -149,11 +162,12 @@ int main(int argc,char** argv){
             renderer.feed(false,result.text);
         } else if(result.text=="No final answer produced within the reasoning budget.")renderer.feed(false,result.text);
         renderer.finish();
-        tokens_total+=result.tokens;reasoning_total+=result.reasoning_count;answer_total+=result.answer_count;injected_total+=result.injected_count;elapsed_ns+=result.total_ns;cooling_total+=result.cooling_ns;cycles_total+=result.cooling_cycles;stagnation_total+=result.stagnation_transition;
+        tokens_total+=result.tokens;reasoning_total+=result.reasoning_count;answer_total+=result.answer_count;injected_total+=result.injected_count;elapsed_ns+=result.total_ns;cooling_total+=result.cooling_ns;cycles_total+=result.cooling_cycles;stagnation_total+=result.stagnation_transition;progress_total+=result.progress_alerts;
         if(result.reason=="stop"){++completed;if(patch_inference){if(!interrupted)patch.capture(result.text);}else if(interactive&&repo.name().empty())memory.remember(prompt,result.text);}else ++limited;
         std::cout<<paint("[Inference] Stop: "+catai::safe_text(result.reason)+(result.reason=="stop"?"":" (answer may be incomplete)"),result.reason=="stop"?Tone::Purple:Tone::Yellow)<<'\n';
         if(!gguf.empty())std::cout<<"Reasoning tokens: "<<result.reasoning_count<<" | answer tokens: "<<result.answer_count<<" | injected delimiter tokens: "<<result.injected_count<<" | forced transition: "<<(result.forced_transition?"yes":"no")<<'\n';
         std::cout<<paint("Tokens: "+std::to_string(result.tokens)+" | tok/s: "+std::to_string(result.tokens_per_second())+" | total ms: "+std::to_string(result.total_ns/1000000)+" | load ms: "+std::to_string(result.load_ns/1000000),Tone::Grey)<<'\n';
+        if(!gguf.empty())std::cout<<"[progress] advisory lexical windows: "<<result.progress_windows<<" | peak overlap: "<<result.progress_similarity<<"% | alerts: "<<result.progress_alerts<<'\n';
         if(!gguf.empty())std::cout<<"Intermediate cooling cycles: "<<result.cooling_cycles<<" | cooling ms: "<<result.cooling_ns/1000000<<" | final target rate: "<<result.final_rate<<" | stagnation transition: "<<(result.stagnation_transition?"yes":"no")<<'\n';
         const int cooldown=std::max(profile->cooldown_seconds,fair_seen.load()?5:0);
         next_allowed=Clock::now()+std::chrono::seconds(cooldown);
@@ -212,7 +226,7 @@ int main(int argc,char** argv){
                 continue;
             }
             if(input=="/exit")break;
-            if(input=="/help"){std::cout<<"/help /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|run|status|reset|cancel] /exit\n";continue;}
+            if(input=="/help"){std::cout<<"/help /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|run|status|reset|cancel] /exit\n";continue;}
             if(input=="/security"||input=="/sandbox"){std::cout<<catai::SecurityBoundary{}.status()<<'\n';continue;}
             if(input=="/permissions"){std::cout<<"Model capabilities: all denied. Operator-only fixed sandbox diagnostics available.\n";continue;}
             if(input=="/sandbox lock"){repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();broker.lock();std::cout<<"Diagnostics locked; model tools remain denied.\n";continue;}
@@ -409,9 +423,16 @@ int main(int argc,char** argv){
             }
             if(input=="/history"){for(auto& t:memory.turns())std::cout<<"User: "<<catai::safe_text(t.user)<<"\nAnswer: "<<catai::safe_text(t.answer)<<'\n';continue;}
             if(input=="/models"||input=="/unload"){try{if(input=="/models"){for(auto& m:client.models())std::cout<<catai::safe_text(m)<<'\n';}else{client.unload(*profile);std::cout<<"Unload completed\n";}}catch(const std::exception& e){std::cerr<<paint("[CatAI: ERROR] "+std::string(e.what()),Tone::Red)<<'\n';}continue;}
+            if(input=="/adaptive context status"){std::cout<<"Adaptive context: "<<(adaptive_context?"on":"off")<<" | operator-selected excerpts only\n";continue;}
+            if(input=="/adaptive context on"||input=="/adaptive context off"){adaptive_context=input.ends_with(" on");std::cout<<"Adaptive context: "<<(adaptive_context?"on":"off")<<'\n';continue;}
+            if(input.starts_with("/context preview ")){auto ranked=repo.ranked_context(input.substr(17),4096);std::cout<<"Preview (4096-byte ceiling; actual inference allowance may differ): "<<ranked.selected<<" / "<<ranked.available<<" | duplicates: "<<ranked.duplicates<<'\n'<<catai::safe_text(ranked.text)<<'\n';continue;}
+            if(input=="/adaptive reasoning status"){std::cout<<"Adaptive reasoning: "<<(adaptive_reasoning?"on":"off")<<" | last allocation: "<<last_allocation<<'\n';continue;}
+            if(input=="/adaptive reasoning on"||input=="/adaptive reasoning off"){if(gguf.empty()){std::cout<<"Adaptive reasoning requires direct GGUF backend.\n";continue;}adaptive_reasoning=input.ends_with(" on");std::cout<<"Adaptive reasoning: "<<(adaptive_reasoning?"on":"off")<<'\n';continue;}
+            if(input=="/classify"){std::cout<<"Last task: "<<last_assessment<<'\n';continue;}
+            if(input.starts_with("/classify ")){std::cout<<describe_task(catai::classify_task(std::string_view(input).substr(10)))<<'\n';continue;}
             if(input=="/budget"||input=="/context"||input=="/reasoning"){if(gguf.empty())std::cout<<"Reasoning controls require direct GGUF backend.\n";else budgets();continue;}
-            if(input.starts_with("/reasoning ")){auto m=catai::find_reasoning(std::string_view(input).substr(11));if(!m||gguf.empty()){std::cout<<"Choose direct, balanced, deep or research (direct GGUF only).\n";continue;}catai::apply_reasoning(selected,*m);reasoning_mode=m->name;budgets();continue;}
-            if(input.starts_with("/budget ")||input.starts_with("/context ")){bool ctx=input.starts_with("/context ");auto v=std::string_view(input).substr(ctx?9:8);int n=0;auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),n);if(gguf.empty()||ec!=std::errc{}||end!=v.data()+v.size()||!(ctx?catai::valid_context(n):catai::valid_budget(n))){std::cout<<"Invalid limit or unsupported backend (context 2048..32768; budget 1..12288).\n";continue;}if(ctx)selected.context=n;else{selected.max_tokens=n;selected.reasoning_tokens=std::min(selected.reasoning_tokens,std::max(0,n-1));selected.answer_tokens=n-selected.reasoning_tokens;}budgets();continue;}
+            if(input.starts_with("/reasoning ")){auto m=catai::find_reasoning(std::string_view(input).substr(11));if(!m||gguf.empty()){std::cout<<"Choose direct, balanced, deep or research (direct GGUF only).\n";continue;}catai::apply_reasoning(selected,*m);reasoning_mode=m->name;adaptive_reasoning=false;budgets();continue;}
+            if(input.starts_with("/budget ")||input.starts_with("/context ")){bool ctx=input.starts_with("/context ");auto v=std::string_view(input).substr(ctx?9:8);int n=0;auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),n);if(gguf.empty()||ec!=std::errc{}||end!=v.data()+v.size()||!(ctx?catai::valid_context(n):catai::valid_budget(n))){std::cout<<"Invalid limit or unsupported backend (context 2048..32768; budget 1..12288).\n";continue;}if(ctx)selected.context=n;else{selected.max_tokens=n;selected.reasoning_tokens=std::min(selected.reasoning_tokens,std::max(0,n-1));selected.answer_tokens=n-selected.reasoning_tokens;adaptive_reasoning=false;}budgets();continue;}
             if(input.starts_with("/rate ")){auto v=std::string_view(input).substr(6);int n=0;auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),n);if(ec==std::errc{}&&end==v.data()+v.size()&&n>=1&&n<=60&&client.set_rate(n)){rate=n;comfort_mode="custom";std::cout<<"Target: "<<rate<<" t/s\n";}else std::cout<<"Rate requires direct backend and 1..60\n";continue;}
             if(input.starts_with('/')){std::cout<<paint("[CatAI: ERROR] Unknown command; /help",Tone::Red)<<'\n';continue;}
             prompt=input; (void)run_request();
