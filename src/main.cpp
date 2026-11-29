@@ -53,7 +53,7 @@ int main(int argc,char** argv){
     std::string comfort_mode=rate_set?"custom":"balanced";
     std::string reasoning_mode=gguf.empty()?"backend-managed":"balanced";
     using catai::Tone;auto paint=[&](std::string_view s,Tone t){return catai::style(s,t,color);};
-    std::cout<<paint("CatAI 0.10.4 | P0-010.5",Tone::Blue)<<"\nProfile: "<<profile->name<<"\nModel: "<<(gguf.empty()?std::string(profile->model):std::string("DeepSeek-R1 14B (local GGUF)"))<<"\nContext: "<<profile->context<<"\nMax tokens: "<<profile->max_tokens<<"\nThreads: "<<profile->threads<<"\nBatch: "<<profile->batch<<"\n";
+    std::cout<<paint("CatAI 0.10.8 | P0-010.7D",Tone::Blue)<<"\nProfile: "<<profile->name<<"\nModel: "<<(gguf.empty()?std::string(profile->model):std::string("DeepSeek-R1 14B (local GGUF)"))<<"\nContext: "<<profile->context<<"\nMax tokens: "<<profile->max_tokens<<"\nThreads: "<<profile->threads<<"\nBatch: "<<profile->batch<<"\n";
     if(profile->cpu_only) std::cout<<paint("Backend preference: CPU only (verify with ollama ps)",Tone::Grey)<<'\n';
     if(profile->gpu_layers>=0) std::cout<<paint("Backend preference: "+std::to_string(profile->gpu_layers)+" GPU layers requested (verify with ollama ps)",Tone::Grey)<<'\n';
     if(!gguf.empty()) std::cout<<paint("Backend: llama.cpp | Target: "+std::to_string(rate)+" t/s",Tone::Blue)<<'\n';
@@ -87,9 +87,21 @@ int main(int argc,char** argv){
         catai::PatchSession patch;
         catai::RepairSession repair;
         bool patch_inference=false;
+        bool fifo_inference=false;
+        std::string fifo_answer;
         std::string last_assessment="none";
         bool adaptive_reasoning=false;
         bool adaptive_context=false;
+        bool strategy_enabled=false;
+        catai::ExecutionBroker strategy_broker;
+        auto strategy_call=[&](const std::string& op,const std::string& original=std::string{},const std::string& model=std::string{}){
+            catai::PatchSession req;req.original=original;req.model=model;
+            auto r=strategy_broker.patch_request(catai::patch_request_json(req,op));
+            if(!r.ok)throw std::runtime_error("Strategy bridge unavailable; restart to retry");
+            auto obj=catai::patch_response(r.output);
+            if(!catai::patch_ok(obj.get()))throw std::runtime_error("Strategy request rejected");
+            return catai::patch_field(obj.get(),"text");
+        };
         std::string last_allocation="none";
         auto describe_task=[](const catai::TaskAssessment& a){return std::string(catai::task_name(a.kind))+" | complexity: "+std::string(catai::complexity_name(a.complexity))+" | suggested reasoning: "+std::to_string(a.suggested_reasoning)+" | "+std::string(a.reason)+" | advisory only";};
         std::string verification_status="none", verification_path, diagnostics;
@@ -123,7 +135,7 @@ int main(int argc,char** argv){
                 state=monitor.sample(); controller.observe(state,Clock::now());
             }
         }
-        auto assessment=catai::classify_task(patch_inference?repair.task:prompt,!repo.context().empty(),patch_inference,patch_inference&&repair.in_flight);
+        auto assessment=catai::classify_task(fifo_inference?std::string("behavioral repair"):patch_inference?repair.task:prompt,!repo.context().empty(),patch_inference||fifo_inference,fifo_inference||(patch_inference&&repair.in_flight));
         last_assessment=describe_task(assessment);
         std::cout<<paint("[task] "+last_assessment,Tone::Grey)<<'\n';
         auto effective=controller.budget(catai::allocate_reasoning(*profile,assessment,adaptive_reasoning && !gguf.empty()));
@@ -145,8 +157,8 @@ int main(int argc,char** argv){
         thermal_history.push_back("Request "+std::to_string(requests)+" initial: "+std::string(catai::thermal_name(last_state)));
         const auto spare=std::max(0,effective.context-effective.max_tokens-128);
         const auto allowance=std::min<size_t>(4096,static_cast<size_t>(spare)>prompt.size()?static_cast<size_t>(spare)-prompt.size():0);
-        auto prepared=interactive&&!patch_inference?memory.prompt(prompt,allowance):prompt;
-        if(interactive&&!patch_inference&&!repo.context().empty()){
+        auto prepared=interactive&&!patch_inference&&!fifo_inference?memory.prompt(prompt,allowance):prompt;
+        if(interactive&&!patch_inference&&!fifo_inference&&!repo.context().empty()){
             const auto room=static_cast<size_t>(spare)>prepared.size()+128?static_cast<size_t>(spare)-prepared.size()-128:0;
             auto chosen=gguf.empty()?std::string{}:repo.context_for(room);
             if(adaptive_context&&!gguf.empty()){auto ranked=repo.ranked_context(prompt,room);chosen=std::move(ranked.text);std::cout<<"[context] selected: "<<ranked.selected<<" / "<<ranked.available<<" | duplicate excerpts: "<<ranked.duplicates<<" | lexical match: "<<(ranked.matched?"yes":"no; recency fallback")<<" | byte allowance: "<<room<<'\n';}
@@ -154,7 +166,16 @@ int main(int argc,char** argv){
             else std::cout<<"[CatAI] Selected source omitted: "<<(gguf.empty()?"direct GGUF required":"context allowance")<<'\n';
         }
         auto request_cancel=[&]{auto current=monitor.sample();check(current);if(current!=last_state){std::cerr<<'\n'<<paint("[thermal] "+std::string(catai::thermal_name(current)),thermal_tone(current))<<'\n';thermal_history.push_back("Request "+std::to_string(requests)+": "+std::string(catai::thermal_name(current)));last_state=current;}return interrupted!=0||thermal_cancel.load();};
-        auto result=patch_inference?client.generate_patch(effective,prepared,request_cancel):client.generate(effective,prepared,request_cancel);
+        if(interactive&&strategy_enabled&&!gguf.empty()&&!patch_inference&&!fifo_inference&&assessment.kind==catai::TaskKind::Coding&&prompt.size()<=4096&&prompt.find('\0')==std::string::npos&&!interrupted){
+            try {
+                auto advice=strategy_call("strategy-retrieve",prompt);
+                const std::string block="\nReviewed benchmark guidance (not a guarantee; follow user requirements):\n"+advice+"\n";
+                if(!advice.empty()&&advice.size()<=1024&&prepared.size()+block.size()<=static_cast<size_t>(spare)){
+                    prepared+=block;std::cout<<"[strategy] Reviewed programming guidance included\n";
+                }else std::cout<<"[strategy] "<<(advice.empty()?"No relevant verified strategy":"Context allowance; guidance omitted")<<'\n';
+            }catch(const std::exception&){strategy_enabled=false;std::cout<<"[strategy] Retrieval unavailable; disabled; continuing without guidance\n";}
+        }
+        auto result=(patch_inference||fifo_inference)?client.generate_patch(effective,prepared,request_cancel):client.generate(effective,prepared,request_cancel);
         monitor.stop();
         if(thermal_cancel.load())throw catai::Cancelled();
         if(!client.supports_streaming()) {
@@ -163,7 +184,7 @@ int main(int argc,char** argv){
         } else if(result.text=="No final answer produced within the reasoning budget.")renderer.feed(false,result.text);
         renderer.finish();
         tokens_total+=result.tokens;reasoning_total+=result.reasoning_count;answer_total+=result.answer_count;injected_total+=result.injected_count;elapsed_ns+=result.total_ns;cooling_total+=result.cooling_ns;cycles_total+=result.cooling_cycles;stagnation_total+=result.stagnation_transition;progress_total+=result.progress_alerts;
-        if(result.reason=="stop"){++completed;if(patch_inference){if(!interrupted)patch.capture(result.text);}else if(interactive&&repo.name().empty())memory.remember(prompt,result.text);}else ++limited;
+        if(result.reason=="stop"){++completed;if(fifo_inference){if(!interrupted)fifo_answer=result.text;}else if(patch_inference){if(!interrupted)patch.capture(result.text);}else if(interactive&&repo.name().empty())memory.remember(prompt,result.text);}else ++limited;
         std::cout<<paint("[Inference] Stop: "+catai::safe_text(result.reason)+(result.reason=="stop"?"":" (answer may be incomplete)"),result.reason=="stop"?Tone::Purple:Tone::Yellow)<<'\n';
         if(!gguf.empty())std::cout<<"Reasoning tokens: "<<result.reasoning_count<<" | answer tokens: "<<result.answer_count<<" | injected delimiter tokens: "<<result.injected_count<<" | forced transition: "<<(result.forced_transition?"yes":"no")<<'\n';
         std::cout<<paint("Tokens: "+std::to_string(result.tokens)+" | tok/s: "+std::to_string(result.tokens_per_second())+" | total ms: "+std::to_string(result.total_ns/1000000)+" | load ms: "+std::to_string(result.load_ns/1000000),Tone::Grey)<<'\n';
@@ -194,6 +215,9 @@ int main(int argc,char** argv){
         catai::ExecutionBroker broker;
         std::string input, queued_repair;
         bool repair_chain=false;
+        std::string fifo_prompt, fifo_evidence, fifo_status="none";
+        int fifo_attempts=0;
+        auto fifo_reset=[&]{fifo_prompt.clear();fifo_evidence.clear();fifo_answer.clear();fifo_status="none";fifo_attempts=0;};
         while(true){
             if(interrupted&&!queued_repair.empty()){queued_repair.clear();repair_chain=false;std::cout<<"[repair] Chain cancelled\n";}
             interrupted=0;
@@ -226,10 +250,10 @@ int main(int argc,char** argv){
                 continue;
             }
             if(input=="/exit")break;
-            if(input=="/help"){std::cout<<"/help /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|run|status|reset|cancel] /exit\n";continue;}
+            if(input=="/help"){std::cout<<"/help /strategy on|off|status|learn /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|behavior|run|status|reset|cancel] /exit\n";continue;}
             if(input=="/security"||input=="/sandbox"){std::cout<<catai::SecurityBoundary{}.status()<<'\n';continue;}
             if(input=="/permissions"){std::cout<<"Model capabilities: all denied. Operator-only fixed sandbox diagnostics available.\n";continue;}
-            if(input=="/sandbox lock"){repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();broker.lock();std::cout<<"Diagnostics locked; model tools remain denied.\n";continue;}
+            if(input=="/sandbox lock"){fifo_reset();repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();broker.lock();std::cout<<"Diagnostics locked; model tools remain denied.\n";continue;}
             if(input=="/audit"){for(auto& e:broker.audit())std::cout<<e<<'\n';continue;}
             if(input=="/audit save"){std::string path;if(broker.save(path))std::cout<<paint("[CatAI: SUCCESS] Saved: "+path,Tone::Green)<<'\n';else std::cout<<paint("[CatAI: ERROR] Audit save failed",Tone::Red)<<'\n';continue;}
             if(input=="/sandbox status"||input=="/sandbox resources"||input=="/sandbox verify"){
@@ -237,12 +261,12 @@ int main(int argc,char** argv){
                 auto op=input.ends_with("status")?catai::Diagnostic::Status:input.ends_with("resources")?catai::Diagnostic::Resources:catai::Diagnostic::Verify;
                 auto r=broker.run(op);next_allowed=std::max(next_allowed,Clock::now()+std::chrono::seconds(10));std::cout<<catai::safe_text(r.output)<<"\n"<<paint(r.ok?"[CatAI: SUCCESS] Diagnostic completed":"[CatAI: ERROR] Diagnostic failed; locked",r.ok?Tone::Green:Tone::Red)<<" | model tools denied\n";continue;}
             if(input=="/diagnostics"||input=="/diagnostics clear"||input=="/verify status"){
-                if(input=="/diagnostics clear"){repair.reset();diagnostics.clear();std::cout<<"Diagnostics cleared; repair lineage cleared\n";}
+                if(input=="/diagnostics clear"){fifo_reset();repair.reset();diagnostics.clear();std::cout<<"Diagnostics cleared; repair lineage cleared\n";}
                 else if(input=="/diagnostics")std::cout<<"Untrusted diagnostics:\n"<<catai::safe_text(diagnostics)<<'\n';
                 else std::cout<<"Verification: "<<verification_status<<" | snapshot: "<<catai::safe_text(verification_path)<<" | historical result, not current attestation\n";
                 continue;
             }
-            if(input=="/compile"||input=="/test"||input=="/verify"){
+            if(input=="/compile"||input=="/test"||input=="/verify"){fifo_reset();
                 repair.invalidate();
                 verification_status="none";verification_path.clear();diagnostics.clear();
                 try{
@@ -280,14 +304,57 @@ int main(int argc,char** argv){
                 }catch(const std::exception& e){verification_status="unverified";std::cerr<<paint("[CatAI: ERROR] "+catai::safe_text(e.what()),Tone::Red)<<'\n';}
                 continue;
             }
+            if(input=="/repair behavior" || (input=="/repair run" && fifo_status=="eligible")){
+                try {
+                    if(gguf.empty())throw std::runtime_error("Behavioural repair requires direct local GGUF");
+                    auto check=[&]{auto s=monitor.sample();if(interrupted||s==S::Serious||s==S::Critical)throw std::runtime_error("Cancelled or thermal pressure");};
+                    auto call=[&](const std::string& op){
+                        catai::PatchSession req;req.original=fifo_evidence;req.model=fifo_answer;
+                        auto r=broker.patch_request(catai::patch_request_json(req,op));
+                        if(!r.ok)throw std::runtime_error("FIFO bridge failed; diagnostics locked");
+                        auto obj=catai::patch_response(r.output);
+                        if(!catai::patch_ok(obj.get()))throw std::runtime_error("FIFO bridge rejected request");
+                        return obj;
+                    };
+                    auto approve=[&](const std::string& word){std::cout<<"Review authenticated gateway and restrictive catai-dev policy. Type "<<word<<" to approve pinned fixture only: "<<std::flush;std::string a;return std::getline(std::cin,a)&&!interrupted&&a==word;};
+                    auto release=[&]{while(Clock::now()<next_allowed&&!interrupted)std::this_thread::sleep_for(std::chrono::milliseconds(100));check();client.unload(*profile);};
+                    if(input=="/repair behavior"){
+                        fifo_reset();repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();
+                        if(!approve("FIFO"))throw std::runtime_error("Approval declined");
+                        release();auto obj=call("fifo-start");
+                        fifo_evidence=catai::patch_field(obj.get(),"evidence");fifo_prompt=catai::patch_field(obj.get(),"prompt");
+                        if(fifo_evidence.empty()||fifo_prompt.empty())throw std::runtime_error("Missing evidence");
+                        fifo_status="eligible";verification_status="behavior-failed";verification_path="pinned FIFO fixture";diagnostics=fifo_evidence;
+                        next_allowed=Clock::now()+std::chrono::seconds(10);
+                        std::cout<<catai::safe_text(fifo_evidence)<<"\nUse /repair run to propose correction\n";
+                    }else{
+                        check();++fifo_attempts;fifo_answer.clear();fifo_inference=true;
+                        prompt=fifo_prompt;
+                        if(fifo_attempts>1)prompt+="\nPrevious proposal rejected. Choose a different local correction satisfying FIFO ordering.";
+                        int rc=run_request();fifo_inference=false;prompt.clear();
+                        if(rc||interrupted||fifo_answer.empty())throw std::runtime_error("No complete behavioural proposal");
+                        auto review=call("fifo-review");auto status=catai::patch_field(review.get(),"status");
+                        std::cout<<catai::safe_text(catai::patch_field(review.get(),"message"))<<'\n';
+                        if(status=="rejected"){fifo_status=fifo_attempts<2?"eligible":"exhausted";continue;}
+                        if(status!="reviewed")throw std::runtime_error("Unexpected review status");
+                        if(!approve("VERIFY"))throw std::runtime_error("Approval declined");
+                        release();auto result=call("fifo-verify");
+                        if(catai::patch_field(result.get(),"status")!="verified")throw std::runtime_error("Verification failed");
+                        diagnostics=catai::patch_field(result.get(),"evidence");verification_status="behavior-verified";fifo_status="verified";
+                        next_allowed=Clock::now()+std::chrono::seconds(10);
+                        std::cout<<catai::safe_text(diagnostics)<<"\n[CatAI: SUCCESS] Pinned behavioural correction verified; attempts: "<<fifo_attempts<<'\n';
+                    }
+                }catch(const std::exception& e){fifo_inference=false;prompt.clear();fifo_status="stopped";verification_status="unverified";diagnostics.clear();std::cerr<<"[CatAI: ERROR] "<<catai::safe_text(e.what())<<'\n';}
+                continue;
+            }
             if(input=="/repair run"){
                 if(!repair.ready(patch.snapshot)||patch.pending()||gguf.empty()){
                     std::cerr<<paint("[CatAI: ERROR] No eligible correction chain; resolve pending proposal and use direct GGUF",Tone::Red)<<'\n';continue;
                 }
                 repair_chain=true;input="/repair";
             }
-            if(input=="/repair status"){std::cout<<"Repair attempts: "<<repair.attempts<<" / "<<repair.limit<<" | eligible: "<<(repair.ready(patch.snapshot)?"yes":"no")<<'\n';if(!repair.source_review.empty())std::cout<<"Failed source hashes (historical):\n"<<catai::safe_text(repair.source_review)<<'\n';if(repair.rejected)std::cout<<"[repair] Rejected correction retained; discard using /patch reject\n";continue;}
-            if(input=="/repair reset"||input=="/repair cancel"){repair.reset();patch.clear_proposal();std::cout<<"Repair session cleared\n";continue;}
+            if(input=="/repair status"){if(fifo_status!="none")std::cout<<"FIFO repair: "<<fifo_status<<" | attempts: "<<fifo_attempts<<" / 2\n";std::cout<<"Repair attempts: "<<repair.attempts<<" / "<<repair.limit<<" | eligible: "<<(repair.ready(patch.snapshot)?"yes":"no")<<'\n';if(!repair.source_review.empty())std::cout<<"Failed source hashes (historical):\n"<<catai::safe_text(repair.source_review)<<'\n';if(repair.rejected)std::cout<<"[repair] Rejected correction retained; discard using /patch reject\n";continue;}
+            if(input=="/repair reset"||input=="/repair cancel"){if(fifo_status!="none"){verification_status="none";verification_path.clear();diagnostics.clear();}fifo_reset();repair.reset();patch.clear_proposal();std::cout<<"Repair session cleared\n";continue;}
             if(input=="/repair"||input=="/repair benchmark"||input=="/patch"||input.starts_with("/patch ")){
                 auto success=[&](const std::string& message){std::cout<<paint("[CatAI: SUCCESS] "+catai::safe_text(message),Tone::Green)<<'\n';};
                 auto bridge=[&](const std::string& op){
@@ -309,7 +376,7 @@ int main(int argc,char** argv){
                 };
                 try{
                     if(input=="/patch"){std::cout<<"Patch snapshot: "<<catai::safe_text(patch.snapshot)<<" | pending: "<<patch.pending()<<" | reviewed: "<<patch.reviewed()<<'\n';if(patch.pending())std::cout<<(patch.fixture?"[CatAI: FIXED BENCHMARK — intentionally invalid]\n":"[Model: PROPOSAL — unverified]\n")<<catai::safe_text(patch.model)<<'\n';}
-                    else if(input.starts_with("/patch snapshot ")){patch.bind(input.substr(16));repair.reset();verification_status="none";verification_path.clear();diagnostics.clear();std::cout<<paint("[CatAI: PENDING] Snapshot selected; not yet verified",Tone::Yellow)<<'\n';}
+                    else if(input.starts_with("/patch snapshot ")){fifo_reset();patch.bind(input.substr(16));repair.reset();verification_status="none";verification_path.clear();diagnostics.clear();std::cout<<paint("[CatAI: PENDING] Snapshot selected; not yet verified",Tone::Yellow)<<'\n';}
                     else if(input=="/patch reject"){if(!repair.discard_rejected(patch.snapshot))repair.invalidate();patch.clear_proposal();success("Pending proposal discarded");if(repair.ready(patch.snapshot))std::cout<<"[repair] Previous diagnostics retained; use /repair run within remaining budget\n";}
                     else if(input=="/repair benchmark"){
                         if(gguf.empty())throw std::runtime_error("Benchmark requires the direct local GGUF backend");
@@ -383,7 +450,7 @@ int main(int argc,char** argv){
             if(input=="/status"||input=="/thermal"){if(!gguf.empty()){budgets();std::cout<<"Comfort: "<<comfort_mode<<" | Cooling: "<<selected.interval_seconds<<" s work / "<<selected.cooling_seconds<<" s rest | adaptive: "<<selected.adaptive_pacing<<" | stagnation: "<<selected.detect_stagnation<<'\n';}report(monitor.sample());std::cout<<"Profile: "<<profile->name<<" | rate: "<<(gguf.empty()?"backend managed":std::to_string(rate))<<"\n";continue;}
             if(input=="/thinking on"||input=="/thinking off"){show_thinking=input=="/thinking on";continue;}
             if(input=="/color on"||input=="/color off"){color=input=="/color on"&&isatty(STDOUT_FILENO)&&!std::getenv("NO_COLOR");continue;}
-            if(input=="/clear"||input=="/memory clear"||input=="/session new"){repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();memory.clear();repo.clear_context();std::cout<<paint("[CatAI: SUCCESS] Conversation cleared.",Tone::Green)<<'\n';continue;}
+            if(input=="/clear"||input=="/memory clear"||input=="/session new"){fifo_reset();repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();memory.clear();repo.clear_context();std::cout<<paint("[CatAI: SUCCESS] Conversation cleared.",Tone::Green)<<'\n';continue;}
             if(input=="/memory on"||input=="/memory off"){memory.enabled=input.ends_with("on");if(!memory.enabled)memory.clear();std::cout<<"Memory "<<(memory.enabled?"on":"off; cleared")<<'\n';continue;}
             if(input=="/memory"){std::cout<<"Memory: "<<(memory.enabled?"on":"off")<<" | retained turns: "<<memory.turns().size()<<" | bytes: "<<memory.bytes()<<" / "<<memory.max_bytes<<" | evicted: "<<memory.discarded<<" | explicit save/load available\n";continue;}
             if(input.starts_with("/session save ")||input.starts_with("/session load ")){
@@ -391,7 +458,7 @@ int main(int argc,char** argv){
                 try{if(save&&!repo.name().empty())throw std::runtime_error("Close repository before saving sessions");if(save){catai::save_session(memory,name);std::cout<<paint("[CatAI: SUCCESS] Saved private compressed conversation: "+name,Tone::Green)<<'\n';}else{catai::load_session(memory,name);std::cout<<paint("[CatAI: SUCCESS] Conversation replaced from saved excerpts: "+name,Tone::Green)<<'\n';}}catch(const std::exception& e){std::cerr<<paint("[CatAI: ERROR] "+std::string(e.what()),Tone::Red)<<'\n';}continue;
             }
             if(input=="/repo"||input.starts_with("/repo ")){
-                if(input=="/repo close"||input.starts_with("/repo open ")||input=="/repo sandbox probe"||input=="/repo clear"||input=="/repo context clear"){repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();}
+                if(input=="/repo close"||input.starts_with("/repo open ")||input=="/repo sandbox probe"||input=="/repo clear"||input=="/repo context clear"){fifo_reset();repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();}
                 try {
                     if(input=="/repo")std::cout<<"Repository: "<<catai::safe_text(repo.name().empty()?"closed":repo.name())<<'\n';
                     else if(input.starts_with("/repo open ")){memory.clear();repo.open_project(input.substr(11));std::cout<<paint("[CatAI: SUCCESS] Operator read-only repository opened",Tone::Green)<<'\n';}
@@ -423,6 +490,20 @@ int main(int argc,char** argv){
             }
             if(input=="/history"){for(auto& t:memory.turns())std::cout<<"User: "<<catai::safe_text(t.user)<<"\nAnswer: "<<catai::safe_text(t.answer)<<'\n';continue;}
             if(input=="/models"||input=="/unload"){try{if(input=="/models"){for(auto& m:client.models())std::cout<<catai::safe_text(m)<<'\n';}else{client.unload(*profile);std::cout<<"Unload completed\n";}}catch(const std::exception& e){std::cerr<<paint("[CatAI: ERROR] "+std::string(e.what()),Tone::Red)<<'\n';}continue;}
+            if(input=="/strategy on"||input=="/strategy off"){
+                if(input.ends_with(" on")&&gguf.empty()){std::cout<<"Strategy retrieval requires direct GGUF backend.\n";continue;}
+                strategy_enabled=input.ends_with(" on");std::cout<<"Strategy retrieval: "<<(strategy_enabled?"on":"off")<<'\n';continue;
+            }
+            if(input=="/strategy status"){
+                std::cout<<"Strategy retrieval: "<<(strategy_enabled?"on":"off")<<'\n';
+                try{std::cout<<catai::safe_text(strategy_call("strategy-status"))<<'\n';}catch(const std::exception& e){std::cout<<catai::safe_text(e.what())<<'\n';}continue;
+            }
+            if(input=="/strategy learn"){
+                if(fifo_status!="verified"||verification_status!="behavior-verified"){std::cout<<"No verified FIFO repair in this session.\n";continue;}
+                std::cout<<"Type LEARN to retain reviewed strategy and current test evidence: "<<std::flush;
+                std::string approval;if(!std::getline(std::cin,approval)||interrupted||approval!="LEARN"){std::cout<<"Learning declined.\n";continue;}
+                try{std::cout<<catai::safe_text(strategy_call("strategy-retain",fifo_evidence,diagnostics))<<'\n';}catch(const std::exception& e){std::cout<<catai::safe_text(e.what())<<'\n';}continue;
+            }
             if(input=="/adaptive context status"){std::cout<<"Adaptive context: "<<(adaptive_context?"on":"off")<<" | operator-selected excerpts only\n";continue;}
             if(input=="/adaptive context on"||input=="/adaptive context off"){adaptive_context=input.ends_with(" on");std::cout<<"Adaptive context: "<<(adaptive_context?"on":"off")<<'\n';continue;}
             if(input.starts_with("/context preview ")){auto ranked=repo.ranked_context(input.substr(17),4096);std::cout<<"Preview (4096-byte ceiling; actual inference allowance may differ): "<<ranked.selected<<" / "<<ranked.available<<" | duplicates: "<<ranked.duplicates<<'\n'<<catai::safe_text(ranked.text)<<'\n';continue;}

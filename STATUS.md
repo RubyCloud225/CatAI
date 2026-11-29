@@ -183,3 +183,44 @@ Opt-in adaptive reasoning caps for simple conversation (256/1024) and source exp
 - Six behavioural checks covering order/drain, post-close rejection, negative data, repeated close, consumer wake and concurrent delivery.
 - Fixed compile-error and behavior-error fixtures; six offline Python tests passed.
 - Remote execution of pinned fixtures only; native OpenShell acceptance pending. Generated candidates remain locked. Concurrent delivery test is a finite stress test, not proof of race freedom; wake test is scheduling-sensitive.
+
+## P0-010.6A — Restricted behavioural correction
+
+- Added scripts/fifo_repair.py and seven regression tests.
+- Evidence includes SHA-256 of source and harness, exit code and independent test labels; unverified evidence aborts.
+- Two proposals maximum; repeated failed source and all unreviewed source rejected. Exact reference equality selects the existing pinned baseline fixture, never executes model-supplied text.
+- Offline Python: 67 tests, 66 passed, one skipped, including seven new tests. Live inference and OpenShell pending. Native automatic integration and arbitrary executable security acceptance remain outstanding.
+
+## P0-010.6B — v0.10.5
+
+P0-010.6A live restricted correction reported passed by operator. Native FIFO bridge and command dispatch implemented. Linux C++ suite 47/47 (optional llama.cpp disabled); Python 74 tests, 73 passed and one skipped; seven new bridge tests. Actual offline pinned failure/review/baseline workflow passed with supplied known correction. Native Metal inference and OpenShell end-to-end acceptance pending. Two attempts per session, explicit FIFO and VERIFY approvals, pinned execution only. No general behavioural repair claim. Rejected attempts need operator to invoke /repair run again.
+
+## P0-010.7A — Persistent strategy memory
+
+Added opt-in local evidence store and deterministic retrieval for one reviewed FIFO strategy. Fresh failing and passing pinned fixture outcomes gate storage; hashes and exact expected results checked on load. Atomic private file writes and idempotent storage. Advice is developer-reviewed, not model-generated. 9/9 new tests passed; Python discovery 83 tests, 1 skipped, 82 passed on Linux including actual offline fixed fixture compilation/execution. C++ unchanged (v0.10.5), not rebuilt. Native P0-010.6B live acceptance remains pending; live OpenShell memory learn and restart retrieval pending. No automatic prompt injection, general strategy learning, authenticated evidence storage or arbitrary candidate execution. Local owner can edit/forge the store; exact schema validation is not cryptographic attestation. P0-010.7B will integrate retrieval and promotion into native commands after acceptance.
+
+## P0-010.7B — Native strategy retrieval and approved retention
+
+Implemented v0.10.6. Reuses the private local JSON bridge with a separate broker instance for strategy operations. Opt-in ordinary local GGUF coding prompt augmentation, no augmentation of patch or FIFO repair prompts. Retention requires an active verified FIFO repair and explicit LEARN approval, plus exact equality of failure and success evidence to the pinned expected records. No model-provided advice is persisted. Existing store format remains compatible.
+
+Validation: Linux Debug build with optional llama.cpp disabled; CTest 48/48 passed; Python unittest discovery 90 tests, 89 passed and one platform skip. Seven new bridge tests cover real fixed-fixture evidence, missing store, unrelated query, tampering, duplicates, unknown operation and status. Native command test covers unsupported backend, disabling retrieval and rejection of learning without verified repair. Live GGUF/Metal retrieval and native OpenShell repair-to-retention still pending. Local evidence consistency is not cryptographic attestation; exact pinned FIFO strategy only. Technical constraint memory is deferred to P0-010.7C. No new execution permissions or model weight changes.
+
+## P0-010.7C — v0.10.7
+
+Added separate private technical constraint store and local fixed C++20 positive/negative syntax probes for condition_variable::wait lock type. Actual positive and negative compilation outcomes validated, with negative diagnostic matching wait, lock_guard, unique_lock. Both reviewed advice records can be retrieved through existing native strategy bridge; FIFO store unchanged. No model text compiled or executed. Linux CTest 48/48 passed (llama.cpp disabled); Python 99 tests, 98 passed and one platform skip, including nine new technical tests. Native Metal acceptance pending. Local compiler is trusted and invoked from PATH; evidence consistency is not cryptographic attestation. Compile probes demonstrate the lock-type requirement, not complete runtime correctness. Retrieval is lexical, opt-in, and currently limited to explicitly C++ or std:: prompts with matching condition-variable or concurrent FIFO terms. Native FIFO status remains unchanged. No generalization or autonomous discovery claim.
+
+## P0-010.7D — v0.10.8
+
+Added developer-reviewed transfer rules for blocking queue readiness predicates and const mutex observers. Four fixed C++20 syntax-only positive/negative probes validate a Boolean truth table and const-locking compilation. Expanded lexical retrieval of the existing condition-variable lock constraint to blocking queues, buffers and mailboxes. Added separate private evidence store and bounded three-store bridge with status reporting. Nine new tests and nine prior technical memory tests passed on Linux GCC 14.2. No model-generated code is compiled or executed. These rules are scoped examples, not proofs of concurrent correctness or autonomous knowledge discovery. Live native inference, transfer quality, and previous outstanding security acceptance remain pending. Latest operator FIFO output applied unique_lock but inverted the wait predicate, attempted to lock a non-mutable mutex in a const member, and could abandon data after closure; no full generated-code verification performed.
+Linux Debug CTest 48/48 passed (llama.cpp disabled); Python discovery 108 tests, 107 passed and one platform skip. The final compact guidance wording was additionally checked by the affected three test modules. All four prior pinned source and fixture hashes match. No live Mac or model inference run in this release.
+
+### P0-010.7E — comparative correctness pilot
+
+Added a Python-only matched trial planner, frozen prompts, source hash association, operator review rubric, outcome separation and aggregate computation accounting. Nine new unit tests passed; full Python suite 117 tests, one skipped. C++ unchanged and not rebuilt. Native trial results pending. No generated candidate compilation or execution; independent candidate correctness and cost per verified solution remain unmeasured. Mode B lacks guidance on non-FIFO tasks by design of the existing retrieval store. Source review records are local operator observations, not authenticated evidence.
+
+### P0-010.7F.1 — advisory static constraint screening
+
+Implemented a Python-only, bounded text scanner with line-numbered advisory warnings and source SHA-256. No subprocess, compiler invocation or candidate execution. Five narrow patterns; not a C++ parser, no scope or dataflow analysis. No verified pass inferred from absent warnings. 13 unit tests passed. Full Python discovery: 130 tests, one platform skip (before identifier-only rename SC-005 to SC-011; affected module rerun). C++ unchanged, not rebuilt. Clang AST inspection of arbitrary generated source deferred until compiler isolation is approved; general constraint-driven repair remains pending.
+
+## P0-010.7F.1a
+Fixed owner-reported SC-001 false positive against pinned FIFO reference. Added seven regression tests including actual reference, sibling scopes, nested scopes, shadowing and brace initialization. 20 static tests passed; lexical approximation only. Native executable unchanged.

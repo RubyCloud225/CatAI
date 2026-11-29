@@ -475,3 +475,66 @@ python3 scripts/fifo_benchmark.py --case behavior-error
 ```
 
 Remote commands require reviewed restrictive `catai-dev` policy, authenticated gateway and explicit `FIFO` approval. Local mode is offline fixture testing, not security acceptance. Negative case success means the expected defect was detected. No arbitrary source paths accepted.
+
+## P0-010.6A — Restricted behavioural correction
+
+Run `python3 scripts/fifo_repair.py` after checking the authenticated OpenShell gateway and restrictive catai-dev policy. Approve the fixed failing fixture with `FIFO`. Copy the displayed multiline prompt into CatAI using `/paste` and `/end` in another terminal. Close CatAI before continuing. Paste only the one-line model replacement statement. Approve the pinned reference verification with `VERIFY`. At most two proposals; previously failed or non-identical unreviewed sources are rejected without compilation. Only fixed reviewed fixtures execute. `--local` runs fixed offline fixtures and is not sandbox acceptance. `python3 tests/test_fifo_repair.py` runs seven offline tests. This is operator-mediated, not native automatic repair.
+
+## P0-010.6B — Native pinned FIFO repair
+
+With direct GGUF and authenticated OpenShell catai-dev, review the restrictive policy, then enter `/repair behavior`, approve `FIFO`, inspect evidence, and enter `/repair run`. The grammar-constrained model proposes a single statement in JSON; an exact pinned-reference match is required before `VERIFY` approval. Rejected proposals consume an attempt; use `/repair run` once more if eligible. `/repair status` and `/verify status` display historical state; `/repair cancel` clears it. Arbitrary generated source is never executed. The two-attempt cap applies per session. No new sandbox permissions.
+
+## P0-010.7A — Persistent verified strategy memory (operator-mediated)
+
+With CatAI inference closed, review the authenticated OpenShell gateway and restrictive catai-dev policy. Run `python3 scripts/strategy_memory.py learn` and approve with `LEARN`. Both checksum-pinned FIFO fixtures run again; only expected independent outcomes permit storage. No model text is executed. `python3 scripts/strategy_memory.py status` displays the stored evidence. `python3 scripts/strategy_memory.py retrieve 'Write a thread-safe FIFO queue with graceful shutdown'` prints scoped, developer-reviewed advice if applicable. Paste that advice with the task into CatAI using `/paste` and `/end`. Retrieval is not automatic yet. Default store: `~/.catai/strategies.json` (private directory/file); `--store PATH` before the subcommand selects a different location. To remove the default record, run `rm ~/.catai/strategies.json`. No source or conversation text is retained.
+
+## P0-010.7B — Native persistent strategy memory (v0.10.6)
+
+- `/strategy on`: enable relevant reviewed FIFO advice retrieval for ordinary local GGUF coding requests, for this session only.
+- `/strategy off`: disable retrieval (default at startup).
+- `/strategy status`: show retrieval mode and whether the reviewed strategy is stored.
+- `/strategy learn`: after `/repair behavior` and successful `/repair run` (approve FIFO and VERIFY), type LEARN to retain the verified evidence pair. No additional fixture execution or model inference is performed for retention.
+- Existing `python3 scripts/strategy_memory.py learn|status|retrieve` commands remain available.
+
+The store remains `~/.catai/strategies.json`. Retrieval uses only the current user prompt, not repository excerpts or model output, and never augments patch or repair prompts. It is bounded by a conservative byte allowance. If the local bridge fails, retrieval is disabled and normal inference continues without guidance. This feature does not permit model-generated code execution. To test automatic retrieval, restart CatAI, enable `/strategy on`, then ask the original concurrent FIFO coding question without manually appending advice. Look for `[strategy] Reviewed FIFO guidance included`. A new implementation is not automatically verified by retrieval.
+
+## P0-010.7C — Verified technical constraints (v0.10.7)
+
+Close CatAI inference. Run `python3 scripts/technical_memory.py learn` and type `LEARN` to compile two fixed, developer-reviewed C++20 syntax-only probes locally. No generated source or executable is run. `python3 scripts/technical_memory.py status` displays evidence; `python3 scripts/technical_memory.py retrieve 'Write C++ condition variable code'` previews advice. Default store `~/.catai/constraints.json` is separate from existing FIFO evidence; `--store PATH` before the subcommand selects an alternative. Existing `/strategy on` retrieves both applicable records for ordinary local coding tasks, within the existing 1024-byte guidance ceiling and context allowance. Look for `[strategy] Reviewed programming guidance included`. `/strategy status` and `/strategy learn` continue to describe and retain FIFO evidence only. Technical learning is explicit via the Python CLI. `python3 tests/test_technical_memory.py` runs nine regression tests. No arbitrary source execution, no new sandbox permissions.
+
+## P0-010.7D — Concurrency knowledge transfer (v0.10.8)
+
+With CatAI closed, run `python3 scripts/generalization_memory.py learn` and approve with `LEARN`. Four fixed local C++20 syntax-only probes validate the blocking queue readiness truth table and const observer mutex rule. No executable or model source runs. `python3 scripts/generalization_memory.py status` reports evidence; `python3 scripts/generalization_memory.py retrieve 'Implement a C++20 blocking mailbox'` previews scoped advice. `python3 scripts/technical_memory.py retrieve 'Implement a C++20 blocking mailbox'` previews the existing lock rule if learned. The new private store is `~/.catai/concurrency.json`; existing memory files are unchanged. `/strategy status` now reports all three stores; `/strategy on` retrieves matching complete guidance in technical-first order within 1024 bytes. `/strategy learn` remains restricted to FIFO repair evidence. Matchers are lexical and assume a blocking queue with close-or-data semantics, not a generic concurrency proof. Use `python3 tests/test_generalization_memory.py` for nine regression tests. No additional runtime execution permissions.
+
+## P0-010.7E — Comparative correctness pilot (operator source review)
+
+No candidate is compiled or executed by this script. C++ version remains 0.10.8.
+The three existing knowledge stores must be populated using their existing `learn` commands.
+
+```bash
+python3 tests/test_compare_correctness.py
+python3 scripts/compare_correctness.py plan --repeats 1
+python3 scripts/compare_correctness.py list
+python3 scripts/compare_correctness.py prompt 01-fifo-A
+python3 scripts/compare_correctness.py template 01-fifo-A > ~/fifo-A-review.json
+python3 scripts/compare_correctness.py record 01-fifo-A ~/fifo-A.cpp ~/fifo-A-review.json
+python3 scripts/compare_correctness.py summary
+```
+
+The plan freezes exact prompt text and reviewed advice with hashes. It rotates A/B/C order across tasks and repeats. A is unassisted, B is the existing FIFO strategy alone (no matching guidance for mailbox/buffer, hence an additional unassisted control), C is the existing combined retrieval. Read `guidance` bytes in `list` to see actual exposure. Use fresh CatAI sessions, `/strategy off`, `/memory off`, `/adaptive reasoning off`, `/reasoning balanced`, `/comfort balanced`, and keep the same model, context, sampling configuration and cooling settings. Use `/paste` and `/end` for the printed prompt, capture final inference statistics, and save only candidate C++ code separately. Do not execute generated code. Edit the review template with actual metrics and pass/fail/unknown for every criterion. Unknown is not a pass. If the candidate contains a clear defect mark fail; if a criterion is not applicable, mark unknown and document why separately. Source review is not compiler or behavioural verification. Keep generated source and records outside the public repository. Only candidate hashes, not candidate text, are retained by this script. Use a distinct `--dir` before the subcommand for a new experiment. Existing plan/results are not overwritten. Local records are not tamper-proof.
+
+See `benchmarks/COMPARATIVE_REVIEW.md` for the review rubric.
+
+## P0-010.7F.1 — Advisory static constraint analysis
+
+With CatAI closed, save only candidate C++ source (no Markdown fences) outside the repository, for example `~/fifo-C.cpp`. Run:
+
+```bash
+python3 tests/test_static_constraints.py
+python3 scripts/static_constraints.py ~/fifo-C.cpp
+```
+
+The tool reads at most 64 KiB and prints JSON with source SHA-256 and line-numbered warnings. It does not compile, execute, modify, or upload source. It checks recognizable lexical patterns for SC-001 (lock type), SC-002 (positive empty predicate), SC-003 (const mutex), SC-009 (closure-only guard), SC-011 (exception pointer comparison). Warnings require human review; absence of warnings is not a pass. Macro/preprocessor conditional, raw string, line-splice and fenced inputs are unsupported. No automatic inference or repair integration. Clang AST, scope/dataflow analysis and the remaining constraints are deferred pending a safe compiler isolation path.
+
+## P0-010.7F.1a — Scope hotfix
+SC-001 now tracks supported lock declarations within active brace scopes, including shadowing. Run `python3 tests/test_static_constraints.py` (20 tests) and `python3 scripts/static_constraints.py benchmarks/fifo/queue.hpp` (empty findings; review-required). No compiler or executable invocation.

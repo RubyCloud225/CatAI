@@ -29,6 +29,12 @@ def fingerprint(snapshot, files, proposal):
 
 
 def handle(req, run=runner, upload=transfer):
+    if req.get('op') in ('strategy-retrieve','strategy-retain','strategy-status'):
+        from interactive_strategy import handle as strategy_handle
+        return strategy_handle(req)
+    if req.get('op') in ('fifo-start','fifo-review','fifo-verify'):
+        from interactive_fifo import handle as fifo_handle
+        return fifo_handle(req)
     if req.get('op') in ('verify-prepare','compile','benchmark-compile','test','verify'):
         from interactive_verify import handle as verify_handle
         return verify_handle(req)
