@@ -224,3 +224,42 @@ Implemented a Python-only, bounded text scanner with line-numbered advisory warn
 
 ## P0-010.7F.1a
 Fixed owner-reported SC-001 false positive against pinned FIFO reference. Added seven regression tests including actual reference, sibling scopes, nested scopes, shadowing and brace initialization. 20 static tests passed; lexical approximation only. Native executable unchanged.
+
+## P0-010.7F.2.03 — Bounded Clang AST Engine
+
+### Environment acceptance
+
+- Dedicated catai-analysis sandbox provisioned.
+- Debian 13.8 ARM64.
+- Clang 22.1.8.
+- C++20 standard library probe passed.
+- AST extraction probe passed.
+- Preliminary isolation acceptance passed.
+
+### Implementation
+
+- Fixed reviewed source enforcement.
+- Bounded compiler output capture.
+- Compiler timeout and process resource limits.
+- Multiple JSON document parsing.
+- AST depth and node limits.
+- Declaration identity indexing.
+- Reference resolution.
+- Qualified type extraction.
+- Source location reconstruction.
+- Structured analysis reports.
+
+### Validation
+
+- Unit tests: pending local execution.
+- Regression tests: pending local execution.
+- Live AST extraction: pending.
+
+### Security
+
+- Arbitrary generated-source compilation remains locked.
+- Generated executable execution remains disabled.
+- Comprehensive isolation acceptance remains outstanding.
+- Container image digest pinning remains outstanding.
+- Existing security policy unchanged.
+

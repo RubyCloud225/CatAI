@@ -538,3 +538,23 @@ The tool reads at most 64 KiB and prints JSON with source SHA-256 and line-numbe
 
 ## P0-010.7F.1a — Scope hotfix
 SC-001 now tracks supported lock declarations within active brace scopes, including shadowing. Run `python3 tests/test_static_constraints.py` (20 tests) and `python3 scripts/static_constraints.py benchmarks/fifo/queue.hpp` (empty findings; review-required). No compiler or executable invocation.
+
+## Clang AST Analysis — P0-010.7F.2.03
+
+Run bounded AST unit tests:
+
+    python3 tests/test_clang_ast.py
+
+Analyse the reviewed semantic fixture:
+
+    python3 scripts/clang_ast.py
+
+Display the complete parsed AST:
+
+    python3 scripts/clang_ast.py --raw
+
+Analysis requires operator approval and uses catai-analysis.
+
+Arbitrary generated-source compilation and execution remain locked.
+Successful AST extraction does not establish behavioural correctness.
+
