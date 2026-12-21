@@ -25,6 +25,10 @@ Ollama model discovery:
 
 The existing terminal remains available through bash start.sh.
 
+The running desktop uses the original Nebula cat-face icon in the macOS Dock.
+The icon is embedded in the executable, so no external asset or working
+directory is required. A distributable .app bundle is not yet provided.
+
 ## Desktop alpha
 
 - Open an operator-selected project and double-click a UTF-8 source file.
