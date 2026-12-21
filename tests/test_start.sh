@@ -10,7 +10,7 @@ cat > "$D/project/build/catai" <<'MOCK'
 #!/usr/bin/env bash
 [[ $# == 5 && $1 == --profile && $2 == advanced-eco && $3 == --gguf && $4 == "$TEST_MODEL" && $5 == --interactive ]] || exit 9
 [[ $PWD == "$TEST_ROOT" ]] || exit 8
-echo catai >> "$TEST_EVENTS"
+echo "${0##*/}" >> "$TEST_EVENTS"
 if [[ "$TEST_MODE" == cold ]]; then
     [[ -f "$TEST_READY" ]] || exit 7
 fi
@@ -42,6 +42,7 @@ case "$*" in
 esac
 MOCK
 chmod +x "$D/project/build/catai" "$D/bin/ollama" "$D/bin/curl"
+cp "$D/project/build/catai" "$D/project/build/catai-desktop"
 export TEST_MODEL="$D/model space.gguf" TEST_ROOT="$D/project" PATH="$D/bin:$PATH"
 export TEST_EVENTS="$D/events" TEST_READY="$D/ready" TMPDIR="$D/tmp"
 export OLLAMA_HOST=example.invalid:9999
@@ -49,6 +50,10 @@ export OLLAMA_HOST=example.invalid:9999
 : > "$TEST_EVENTS"
 TEST_MODE=explicit CATAI_GGUF="$TEST_MODEL" bash "$D/project/start.sh"
 [[ "$(cat "$TEST_EVENTS")" == catai ]]
+
+: > "$TEST_EVENTS"
+TEST_MODE=explicit CATAI_GGUF="$TEST_MODEL" bash "$D/project/start.sh" --gui
+[[ "$(cat "$TEST_EVENTS")" == catai-desktop ]]
 
 : > "$TEST_EVENTS"
 TEST_MODE=warm CATAI_GGUF= bash "$D/project/start.sh"
