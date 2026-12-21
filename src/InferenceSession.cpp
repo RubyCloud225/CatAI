@@ -56,9 +56,10 @@ struct Publisher {
         e.text = text;
         event(e);
     }
-    void finish_model() const {
+    void finish_model(std::string_view reason) const {
         SessionEvent e;
         e.kind = SessionEventKind::ModelFinished;
+        e.text = reason;
         event(e);
     }
 };
@@ -80,7 +81,11 @@ int run_request(SessionState& s, InferenceBackend& client, ThermalMonitor& monit
         // Admission/recovery remain single-owner; active cancellation is latched.
         auto state = monitor.sample();
         s.controller.observe(state, Clock::now());
-        if (!s.controller.admitted(Clock::now())) {
+        bool wait_nominal=s.profile.require_nominal_start && state==S::Fair;
+        const auto ready=[&] {
+            return s.controller.admitted(Clock::now()) && (!wait_nominal || state==S::Nominal);
+        };
+        if (!ready()) {
             out.phase(SessionPhase::Cooling);
             out.log("[resource] Cooling before inference", Tone::Yellow, false, true);
             if (state == S::Critical) {
@@ -88,7 +93,7 @@ int run_request(SessionState& s, InferenceBackend& client, ThermalMonitor& monit
                 catch (const std::exception& e) { out.log("Unload failed: " + safe_text(e.what()), {}, true); }
             }
             const auto deadline = Clock::now() + std::chrono::minutes(2);
-            while (!s.controller.admitted(Clock::now())) {
+            while (!ready()) {
                 if (interrupted()) { ++stats.cancelled; return 130; }
                 if (Clock::now() >= deadline) {
                     out.log("Thermal admission timeout; inference refused.", {}, true);
@@ -97,6 +102,7 @@ int run_request(SessionState& s, InferenceBackend& client, ThermalMonitor& monit
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
                 state = monitor.sample();
+                if(s.profile.require_nominal_start && state==S::Fair) wait_nominal=true;
                 s.controller.observe(state, Clock::now());
             }
         }
@@ -118,6 +124,8 @@ int run_request(SessionState& s, InferenceBackend& client, ThermalMonitor& monit
                 " | batch: " + std::to_string(effective.batch), Tone::Grey, false, true);
         if (state == S::Unknown) {
             out.log("[resource] Thermal telemetry unavailable; restricted budget", Tone::Yellow, false, true);
+        } else if(state==S::Fair) {
+            out.log("[resource] Thermal state FAIR; restricted budget", Tone::Yellow, false, true);
         }
         out.phase(SessionPhase::Generating);
         out.log("Generating... Ctrl+C to cancel", Tone::Yellow, false, true);
@@ -134,7 +142,10 @@ int run_request(SessionState& s, InferenceBackend& client, ThermalMonitor& monit
                 thermal_tone(monitor.sample()), false, true);
 
         client.set_stream([&](bool thinking, std::string_view text) { out.chunk(thinking, text); });
-        struct StreamGuard { InferenceBackend& client; ~StreamGuard() { client.set_stream({}); } } stream_guard{client};
+        struct StreamGuard { InferenceBackend& client; ~StreamGuard() { client.set_stream({}); client.set_cooling({}); } } stream_guard{client};
+        client.set_cooling([&](bool cooling) {
+            out.phase(cooling ? SessionPhase::Cooling : SessionPhase::Generating);
+        });
 
         auto last_state = monitor.sample();
         const auto history_prefix = "Request " + std::to_string(stats.requests) + ": ";
@@ -210,7 +221,7 @@ int run_request(SessionState& s, InferenceBackend& client, ThermalMonitor& monit
         } else if (result.text == "No final answer produced within the reasoning budget.") {
             out.chunk(false, result.text);
         }
-        out.finish_model();
+        out.finish_model(result.reason);
         stats.tokens += result.tokens;
         stats.reasoning += result.reasoning_count;
         stats.answer += result.answer_count;
