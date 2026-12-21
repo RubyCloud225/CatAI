@@ -1,3 +1,4 @@
+#include "catai/CliOptions.hpp"
 #include "catai/Security.hpp"
 #include "catai/PatchJson.hpp"
 #include "catai/RepairSession.hpp"
@@ -9,6 +10,7 @@
 #include <sys/resource.h>
 #include "catai/LlamaBackend.hpp"
 #include <memory>
+#include <utility>
 #include "catai/OllamaClient.hpp"
 #include "catai/TerminalStyle.hpp"
 #include "catai/ThermalMonitor.hpp"
@@ -34,11 +36,29 @@ catai::Tone thermal_tone(catai::ThermalState s) {
 }
 volatile std::sig_atomic_t interrupted=0; void interrupt(int){interrupted=1;} }
 int main(int argc,char** argv){
-    const auto* profile=&catai::default_profile();bool color=isatty(STDOUT_FILENO)&&!std::getenv("NO_COLOR");std::string action,prompt; int gpu_override=-1, rate=10; std::string gguf; bool rate_set=false; bool show_thinking=true;
-    for(int i=1;i<argc;++i){std::string_view arg=argv[i];if(arg=="--help"){std::cout<<"Usage: catai [--profile eco|balanced|reasoning|advanced|advanced-eco|advanced-cool|advanced-hybrid] [--gpu-layers 1..48 (hybrid only)] [--gguf PATH --rate 1..60] [--no-color] [--show-thinking|--hide-thinking] [--models|--status|--thermal|--unload|--interactive|--prompt TEXT]\n";return 0;}if(arg=="--gguf"&&i+1<argc){gguf=argv[++i];continue;}if(arg=="--rate"&&i+1<argc){rate_set=true;std::string_view v=argv[++i];auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),rate);if(ec!=std::errc{}||end!=v.data()+v.size()||rate<1||rate>60){std::cerr<<"Invalid rate\n";return 2;}continue;}if(arg=="--gpu-layers" && i+1<argc){std::string_view v=argv[++i];auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),gpu_override);if(ec!=std::errc{}||end!=v.data()+v.size()||gpu_override<1||gpu_override>48){std::cerr<<"Invalid GPU layer count (1..48)\n";return 2;}continue;}if(arg=="--show-thinking"){show_thinking=true;continue;}if(arg=="--hide-thinking"){show_thinking=false;continue;}if(arg=="--no-color"){color=false;continue;}if(arg=="--profile"&&i+1<argc){profile=catai::find_profile(argv[++i]);if(!profile){std::cerr<<"Unknown profile\n";return 2;}continue;}if(action.empty()&&(arg=="--models"||arg=="--status"||arg=="--unload"||arg=="--thermal"||arg=="--interactive"||arg=="--prompt")){action=arg;if(arg=="--prompt"){if(i+1>=argc){std::cerr<<"Missing prompt\n";return 2;}prompt=argv[++i];}continue;}std::cerr<<"Invalid arguments; use --help\n";return 2;}
-    if(rate_set&&gguf.empty()){std::cerr<<"--rate requires --gguf\n";return 2;}
-    auto selected=*profile;
-    if(gpu_override>=0){if(selected.name!="advanced-hybrid"){std::cerr<<"--gpu-layers requires advanced-hybrid\n";return 2;}selected.gpu_layers=gpu_override;}
+    auto options = catai::cli::parse_options(
+        argc, argv, isatty(STDOUT_FILENO) && !std::getenv("NO_COLOR"));
+    if (options.help) {
+        std::cout << catai::cli::usage;
+        return 0;
+    }
+    if (!options.error.empty()) {
+        std::cerr << options.error << '\n';
+        return 2;
+    }
+
+    const auto* profile = options.profile;
+    bool color = options.color;
+    auto action = std::move(options.action);
+    auto prompt = std::move(options.prompt);
+    auto gguf = std::move(options.gguf);
+    int rate = options.rate;
+    bool rate_set = options.rate_set;
+    bool show_thinking = options.show_thinking;
+    auto selected = *profile;
+    if (options.gpu_override >= 0) {
+        selected.gpu_layers = options.gpu_override;
+    }
     if(!gguf.empty()) {
 #ifndef CATAI_LLAMA
         std::cerr<<"Direct backend not built; configure CATAI_LLAMA=ON\n";return 2;
