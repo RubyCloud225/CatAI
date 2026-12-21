@@ -1,4 +1,5 @@
 #include "catai/CliOptions.hpp"
+#include "catai/InferenceSession.hpp"
 #include "catai/Security.hpp"
 #include "catai/PatchJson.hpp"
 #include "catai/RepairSession.hpp"
@@ -7,7 +8,6 @@
 #include "catai/SessionStore.hpp"
 #include "catai/ExecutionBroker.hpp"
 #include "catai/Comfort.hpp"
-#include <sys/resource.h>
 #include "catai/LlamaBackend.hpp"
 #include <memory>
 #include <utility>
@@ -17,8 +17,6 @@
 #include "catai/ResourceController.hpp"
 #include "catai/ReasoningBudget.hpp"
 #include "catai/TaskClassifier.hpp"
-#include "catai/AdaptiveReasoning.hpp"
-#include <atomic>
 #include <charconv>
 #include <algorithm>
 #include <thread>
@@ -47,15 +45,20 @@ int main(int argc,char** argv){
         return 2;
     }
 
+    catai::SessionState session;
     const auto* profile = options.profile;
     bool color = options.color;
     auto action = std::move(options.action);
     auto prompt = std::move(options.prompt);
     auto gguf = std::move(options.gguf);
-    int rate = options.rate;
+    auto& rate = session.rate;
+    rate = options.rate;
     bool rate_set = options.rate_set;
     bool show_thinking = options.show_thinking;
-    auto selected = *profile;
+    auto& selected = session.profile;
+    selected = *profile;
+    session.direct = !gguf.empty();
+    session.interactive = action == "--interactive";
     if (options.gpu_override >= 0) {
         selected.gpu_layers = options.gpu_override;
     }
@@ -70,8 +73,10 @@ int main(int argc,char** argv){
 #endif
     }
     profile=&selected;
-    std::string comfort_mode=rate_set?"custom":"balanced";
-    std::string reasoning_mode=gguf.empty()?"backend-managed":"balanced";
+    auto& comfort_mode = session.comfort_mode;
+    comfort_mode = rate_set ? "custom" : "balanced";
+    auto& reasoning_mode = session.reasoning_mode;
+    reasoning_mode = gguf.empty() ? "backend-managed" : "balanced";
     using catai::Tone;auto paint=[&](std::string_view s,Tone t){return catai::style(s,t,color);};
     std::cout<<paint("CatAI 0.10.8 | P0-010.7D",Tone::Blue)<<"\nProfile: "<<profile->name<<"\nModel: "<<(gguf.empty()?std::string(profile->model):std::string("DeepSeek-R1 14B (local GGUF)"))<<"\nContext: "<<profile->context<<"\nMax tokens: "<<profile->max_tokens<<"\nThreads: "<<profile->threads<<"\nBatch: "<<profile->batch<<"\n";
     if(profile->cpu_only) std::cout<<paint("Backend preference: CPU only (verify with ollama ps)",Tone::Grey)<<'\n';
@@ -85,8 +90,6 @@ int main(int argc,char** argv){
     if(action.empty()||action=="--thermal")return 0;
     using S=catai::ThermalState;
     using Clock=catai::ResourceController::Clock;
-    catai::ResourceController controller;
-    std::atomic<bool> thermal_cancel{false}, emergency{false}, fair_seen{false};
     std::signal(SIGINT,interrupt);
     try {
         std::unique_ptr<catai::InferenceBackend> backend;
@@ -101,18 +104,27 @@ int main(int argc,char** argv){
             return 0;
         }
         if(action=="--unload") {client.unload(*profile); std::cout<<paint("Unload request completed",Tone::Green)<<'\n'; return 0;}
-        const bool interactive=action=="--interactive";
-        catai::ConversationMemory memory;
-        catai::Repository repo;
-        catai::PatchSession patch;
-        catai::RepairSession repair;
-        bool patch_inference=false;
-        bool fifo_inference=false;
-        std::string fifo_answer;
-        std::string last_assessment="none";
-        bool adaptive_reasoning=false;
-        bool adaptive_context=false;
-        bool strategy_enabled=false;
+        const bool interactive = session.interactive;
+        // Transitional aliases: command dispatch is preserved verbatim until
+        // its separate extraction. SessionState now owns the mutable data.
+        auto& memory = session.memory;
+        auto& repo = session.repo;
+        auto& patch = session.patch;
+        auto& repair = session.repair;
+        auto& patch_inference = session.patch_inference;
+        auto& fifo_inference = session.fifo_inference;
+        auto& fifo_answer = session.fifo_answer;
+        auto& last_assessment = session.last_assessment;
+        auto& last_allocation = session.last_allocation;
+        auto& adaptive_reasoning = session.adaptive_reasoning;
+        auto& adaptive_context = session.adaptive_context;
+        auto& strategy_enabled = session.strategy_enabled;
+        auto& verification_status = session.verification_status;
+        auto& verification_path = session.verification_path;
+        auto& diagnostics = session.diagnostics;
+        auto& next_allowed = session.next_allowed;
+        auto& thermal_history = session.thermal_history;
+        using catai::describe_task;
         catai::ExecutionBroker strategy_broker;
         auto strategy_call=[&](const std::string& op,const std::string& original=std::string{},const std::string& model=std::string{}){
             catai::PatchSession req;req.original=original;req.model=model;
@@ -122,122 +134,52 @@ int main(int argc,char** argv){
             if(!catai::patch_ok(obj.get()))throw std::runtime_error("Strategy request rejected");
             return catai::patch_field(obj.get(),"text");
         };
-        std::string last_allocation="none";
-        auto describe_task=[](const catai::TaskAssessment& a){return std::string(catai::task_name(a.kind))+" | complexity: "+std::string(catai::complexity_name(a.complexity))+" | suggested reasoning: "+std::to_string(a.suggested_reasoning)+" | "+std::string(a.reason)+" | advisory only";};
-        std::string verification_status="none", verification_path, diagnostics;
-        auto next_allowed=Clock::time_point{};
-        long long requests=0,completed=0,limited=0,cancelled=0,failed=0,tokens_total=0,reasoning_total=0,answer_total=0,injected_total=0,elapsed_ns=0;
-        long long cooling_total=0,cycles_total=0,stagnation_total=0,progress_total=0;
-        std::vector<std::string> thermal_history;
-        auto process_usage=[](std::ostream& out){struct rusage u{};if(getrusage(RUSAGE_SELF,&u)!=0){out<<"Process usage unavailable\n";return;}out<<"Process CPU seconds (lifetime): user "<<u.ru_utime.tv_sec+u.ru_utime.tv_usec/1e6<<" | system "<<u.ru_stime.tv_sec+u.ru_stime.tv_usec/1e6<<"\n";
-#ifdef __APPLE__
-        out<<"Peak process RSS bytes: "<<u.ru_maxrss<<'\n';
-#else
-        out<<"Peak process RSS KiB: "<<u.ru_maxrss<<'\n';
-#endif
-        out<<"CPU/GPU watts, energy and physical temperature: not measured.\n";};
-        auto session_report=[&](std::ostream& out=std::cout){out<<"Session | requests: "<<requests<<" | complete: "<<completed<<" | limited: "<<limited<<" | cancelled: "<<cancelled<<" | failed: "<<failed<<"\nGenerated tokens: "<<tokens_total<<" | reasoning: "<<reasoning_total<<" | answer: "<<answer_total<<" | injected: "<<injected_total<<" | inference ms: "<<elapsed_ns/1000000<<'\n';if(gguf.empty())out<<"Reasoning/answer split unavailable for Ollama.\n";out<<"Intermediate cooling cycles: "<<cycles_total<<" | cooling ms: "<<cooling_total/1000000<<" | stagnation transitions: "<<stagnation_total<<" | lexical progress alerts: "<<progress_total<<"\nToken totals exclude cancelled/failed requests.\n";if(!gguf.empty())out<<"Current comfort: "<<comfort_mode<<" | rate: "<<rate<<" | work: "<<selected.interval_seconds<<" | rest: "<<selected.cooling_seconds<<"\n";process_usage(out);};
-        auto run_request=[&]() -> int {
-        ++requests; interrupted=0; thermal_cancel=false; emergency=false; fair_seen=false;
-        try {
-        while(Clock::now()<next_allowed){if(interrupted){++cancelled;return 130;}std::this_thread::sleep_for(std::chrono::milliseconds(100));}
-        if(prompt.empty()) throw std::runtime_error("Empty prompt");
-        // Admission and recovery are owned by the main thread; active cancellation is latched.
-        auto state=monitor.sample(); controller.observe(state,Clock::now());
-        if(!controller.admitted(Clock::now())) {
-            std::cout<<paint("[resource] Cooling before inference",Tone::Yellow)<<std::endl;
-            if(state==S::Critical) { try{client.unload(*profile);}catch(const std::exception& e){std::cerr<<"Unload failed: "<<catai::safe_text(e.what())<<'\n';} }
-            auto deadline=Clock::now()+std::chrono::minutes(2);
-            while(!controller.admitted(Clock::now())) {
-                if(interrupted){++cancelled;return 130;}
-                if(Clock::now()>=deadline) {std::cerr<<"Thermal admission timeout; inference refused.\n";++failed;return 75;}
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-                state=monitor.sample(); controller.observe(state,Clock::now());
-            }
-        }
-        auto assessment=catai::classify_task(fifo_inference?std::string("behavioral repair"):patch_inference?repair.task:prompt,!repo.context().empty(),patch_inference||fifo_inference,fifo_inference||(patch_inference&&repair.in_flight));
-        last_assessment=describe_task(assessment);
-        std::cout<<paint("[task] "+last_assessment,Tone::Grey)<<'\n';
-        auto effective=controller.budget(catai::allocate_reasoning(*profile,assessment,adaptive_reasoning && !gguf.empty()));
-        last_allocation="reasoning: "+std::to_string(effective.reasoning_tokens)+" | answer: "+std::to_string(effective.answer_tokens)+" | total ceiling: "+std::to_string(effective.max_tokens);
-        if(!gguf.empty())std::cout<<"[allocation] "<<last_allocation<<" | adaptive: "<<(adaptive_reasoning?"on":"off")<<'\n';
-        std::cout<<paint("[resource] Effective tokens: "+std::to_string(effective.max_tokens)+" | batch: "+std::to_string(effective.batch),Tone::Grey)<<std::endl;
-        if(state==S::Unknown) std::cout<<paint("[resource] Thermal telemetry unavailable; restricted budget",Tone::Yellow)<<std::endl;
-        std::cout<<paint("Generating... Ctrl+C to cancel",Tone::Yellow)<<std::endl;
-        // Sample on the HTTP progress path as well as the diagnostic worker to close the startup race.
-        auto check=[&](S s){if(s==S::Fair)fair_seen.store(true);if(s==S::Critical)emergency.store(true);if(s==S::Serious||s==S::Critical)thermal_cancel.store(true);};
-        // The monitor worker only latches flags; main thread owns terminal output.
-        monitor.start([check](S s){check(s);});
-        struct MonitorGuard {catai::ThermalMonitor& monitor; ~MonitorGuard(){monitor.stop();}} monitor_guard{monitor};
-        std::cout<<paint("[thermal] "+std::string(catai::thermal_name(monitor.sample())),thermal_tone(monitor.sample()))<<std::endl;
-        catai::StreamRenderer renderer(std::cout,color,show_thinking);
-        client.set_stream([&](bool thinking,std::string_view text){renderer.feed(thinking,text);});
-        struct StreamGuard {catai::InferenceBackend& client; ~StreamGuard(){client.set_stream({});}} stream_guard{client};
-        auto last_state=monitor.sample();
-        thermal_history.push_back("Request "+std::to_string(requests)+" initial: "+std::string(catai::thermal_name(last_state)));
-        const auto spare=std::max(0,effective.context-effective.max_tokens-128);
-        const auto allowance=std::min<size_t>(4096,static_cast<size_t>(spare)>prompt.size()?static_cast<size_t>(spare)-prompt.size():0);
-        auto prepared=interactive&&!patch_inference&&!fifo_inference?memory.prompt(prompt,allowance):prompt;
-        if(interactive&&!patch_inference&&!fifo_inference&&!repo.context().empty()){
-            const auto room=static_cast<size_t>(spare)>prepared.size()+128?static_cast<size_t>(spare)-prepared.size()-128:0;
-            auto chosen=gguf.empty()?std::string{}:repo.context_for(room);
-            if(adaptive_context&&!gguf.empty()){auto ranked=repo.ranked_context(prompt,room);chosen=std::move(ranked.text);std::cout<<"[context] selected: "<<ranked.selected<<" / "<<ranked.available<<" | duplicate excerpts: "<<ranked.duplicates<<" | lexical match: "<<(ranked.matched?"yes":"no; recency fallback")<<" | byte allowance: "<<room<<'\n';}
-            if(!chosen.empty()){std::cout<<"[CatAI] Selected source bytes included: "<<chosen.size()<<" / "<<repo.context().size()<<'\n';prepared=chosen+"\nCurrent conversation/request:\n"+prepared;}
-            else std::cout<<"[CatAI] Selected source omitted: "<<(gguf.empty()?"direct GGUF required":"context allowance")<<'\n';
-        }
-        auto request_cancel=[&]{auto current=monitor.sample();check(current);if(current!=last_state){std::cerr<<'\n'<<paint("[thermal] "+std::string(catai::thermal_name(current)),thermal_tone(current))<<'\n';thermal_history.push_back("Request "+std::to_string(requests)+": "+std::string(catai::thermal_name(current)));last_state=current;}return interrupted!=0||thermal_cancel.load();};
-        if(interactive&&strategy_enabled&&!gguf.empty()&&!patch_inference&&!fifo_inference&&assessment.kind==catai::TaskKind::Coding&&prompt.size()<=4096&&prompt.find('\0')==std::string::npos&&!interrupted){
-            try {
-                auto advice=strategy_call("strategy-retrieve",prompt);
-                const std::string block="\nReviewed benchmark guidance (not a guarantee; follow user requirements):\n"+advice+"\n";
-                if(!advice.empty()&&advice.size()<=1024&&prepared.size()+block.size()<=static_cast<size_t>(spare)){
-                    prepared+=block;std::cout<<"[strategy] Reviewed programming guidance included\n";
-                }else std::cout<<"[strategy] "<<(advice.empty()?"No relevant verified strategy":"Context allowance; guidance omitted")<<'\n';
-            }catch(const std::exception&){strategy_enabled=false;std::cout<<"[strategy] Retrieval unavailable; disabled; continuing without guidance\n";}
-        }
-        auto result=(patch_inference||fifo_inference)?client.generate_patch(effective,prepared,request_cancel):client.generate(effective,prepared,request_cancel);
-        monitor.stop();
-        if(thermal_cancel.load())throw catai::Cancelled();
-        if(!client.supports_streaming()) {
-            if(!result.thinking.empty())renderer.feed(true,result.thinking);
-            renderer.feed(false,result.text);
-        } else if(result.text=="No final answer produced within the reasoning budget.")renderer.feed(false,result.text);
-        renderer.finish();
-        tokens_total+=result.tokens;reasoning_total+=result.reasoning_count;answer_total+=result.answer_count;injected_total+=result.injected_count;elapsed_ns+=result.total_ns;cooling_total+=result.cooling_ns;cycles_total+=result.cooling_cycles;stagnation_total+=result.stagnation_transition;progress_total+=result.progress_alerts;
-        if(result.reason=="stop"){++completed;if(fifo_inference){if(!interrupted)fifo_answer=result.text;}else if(patch_inference){if(!interrupted)patch.capture(result.text);}else if(interactive&&repo.name().empty())memory.remember(prompt,result.text);}else ++limited;
-        std::cout<<paint("[Inference] Stop: "+catai::safe_text(result.reason)+(result.reason=="stop"?"":" (answer may be incomplete)"),result.reason=="stop"?Tone::Purple:Tone::Yellow)<<'\n';
-        if(!gguf.empty())std::cout<<"Reasoning tokens: "<<result.reasoning_count<<" | answer tokens: "<<result.answer_count<<" | injected delimiter tokens: "<<result.injected_count<<" | forced transition: "<<(result.forced_transition?"yes":"no")<<'\n';
-        std::cout<<paint("Tokens: "+std::to_string(result.tokens)+" | tok/s: "+std::to_string(result.tokens_per_second())+" | total ms: "+std::to_string(result.total_ns/1000000)+" | load ms: "+std::to_string(result.load_ns/1000000),Tone::Grey)<<'\n';
-        if(!gguf.empty())std::cout<<"[progress] advisory lexical windows: "<<result.progress_windows<<" | peak overlap: "<<result.progress_similarity<<"% | alerts: "<<result.progress_alerts<<'\n';
-        if(!gguf.empty())std::cout<<"Intermediate cooling cycles: "<<result.cooling_cycles<<" | cooling ms: "<<result.cooling_ns/1000000<<" | final target rate: "<<result.final_rate<<" | stagnation transition: "<<(result.stagnation_transition?"yes":"no")<<'\n';
-        const int cooldown=std::max(profile->cooldown_seconds,fair_seen.load()?5:0);
-        next_allowed=Clock::now()+std::chrono::seconds(cooldown);
-        if(cooldown>0) {std::cout<<paint("[resource] Preventative cooldown ("+std::to_string(cooldown)+" s)",Tone::Yellow)<<std::endl; for(int i=0;i<cooldown*2&&!interrupted;++i)std::this_thread::sleep_for(std::chrono::milliseconds(500));}
-        return 0;
-    } catch(const catai::Cancelled&) {
-        ++cancelled; monitor.stop();
-        next_allowed=Clock::now()+std::chrono::seconds(std::max(profile->cooldown_seconds,fair_seen.load()?5:0));
-        if(thermal_cancel.load()) {
-            std::cerr<<paint("[resource] Thermal cancellation; no automatic retry",Tone::Red)<<'\n';
-            // Unload is best effort, not a guarantee of backend termination.
-            try {client.unload(*profile);std::cerr<<"Unload requested / direct context released\n";}catch(const std::exception& e){std::cerr<<"Unload failed: "<<catai::safe_text(e.what())<<'\n';}
-            controller.observe(emergency.load()?S::Critical:S::Serious,Clock::now());
-            std::cerr<<"Cooling before exit; Ctrl+C skips waiting, not cancellation.\n";
-            auto deadline=Clock::now()+std::chrono::minutes(2);
-            while(!interrupted && Clock::now()<deadline && !controller.admitted(Clock::now())) {std::this_thread::sleep_for(std::chrono::milliseconds(500));controller.observe(monitor.sample(),Clock::now());}
-            return 75;
-        }
-        std::cerr<<"Cancelled locally; backend termination not independently confirmed.\n";return 130;
-    } catch(const std::exception& e){++failed;monitor.stop();std::cerr<<paint("[CatAI: ERROR] "+std::string(e.what()),Tone::Red)<<'\n';return 1;}
+        auto session_report = [&](std::ostream& out = std::cout) {
+            session.write_report(out);
+        };
+        auto run_request = [&]() -> int {
+            interrupted = 0;
+            catai::StreamRenderer renderer(std::cout, color, show_thinking);
+            catai::RequestHooks hooks;
+            hooks.cancelled = [] { return interrupted != 0; };
+            hooks.retrieve_strategy = [&](const std::string& task) {
+                return strategy_call("strategy-retrieve", task);
+            };
+            hooks.on_event = [&](const catai::SessionEvent& event) {
+                using Kind = catai::SessionEventKind;
+                switch (event.kind) {
+                    case Kind::ModelChunk:
+                        renderer.feed(event.thinking, event.text);
+                        break;
+                    case Kind::ModelFinished:
+                        renderer.finish();
+                        break;
+                    case Kind::Diagnostic: {
+                        auto& out = event.error_output ? std::cerr : std::cout;
+                        if (event.leading_newline) out << '\n';
+                        if (event.tone) out << paint(event.text, *event.tone);
+                        else out << event.text;
+                        out << '\n';
+                        if (event.flush) out.flush();
+                        break;
+                    }
+                    case Kind::Phase:
+                        // Typed phase events are available to future GUI/mascot.
+                        break;
+                }
+            };
+            return catai::run_inference(session, client, monitor, prompt, hooks);
         };
         if(!interactive)return run_request();
         std::cout<<"Text-only model session; compact in-memory conversation; no model file or shell tools. Operator sandbox diagnostics available. /help for commands.\n";
         catai::ExecutionBroker broker;
         std::string input, queued_repair;
         bool repair_chain=false;
-        std::string fifo_prompt, fifo_evidence, fifo_status="none";
-        int fifo_attempts=0;
-        auto fifo_reset=[&]{fifo_prompt.clear();fifo_evidence.clear();fifo_answer.clear();fifo_status="none";fifo_attempts=0;};
+        auto& fifo_prompt = session.fifo_prompt;
+        auto& fifo_evidence = session.fifo_evidence;
+        auto& fifo_status = session.fifo_status;
+        auto& fifo_attempts = session.fifo_attempts;
+        auto fifo_reset = [&] { session.reset_fifo(); };
         while(true){
             if(interrupted&&!queued_repair.empty()){queued_repair.clear();repair_chain=false;std::cout<<"[repair] Chain cancelled\n";}
             interrupted=0;
@@ -448,7 +390,7 @@ int main(int argc,char** argv){
                 }catch(const std::exception& e){patch_inference=false;prompt.clear();patch.review.clear();patch.token.clear();std::cerr<<paint("[CatAI: ERROR] "+catai::safe_text(e.what()),Tone::Red)<<'\n';}
                 continue;
             }
-            if(input=="/power"){process_usage(std::cout);report(monitor.sample());continue;}
+            if(input=="/power"){catai::write_process_usage(std::cout);report(monitor.sample());continue;}
             if(input=="/comfort"||input.starts_with("/comfort ")){
                 if(gguf.empty()){std::cout<<"Comfort profiles require direct GGUF backend.\n";continue;}
                 if(input!="/comfort") {auto c=catai::find_comfort(std::string_view(input).substr(9));if(!c||!client.set_rate(c->rate)){std::cout<<"Choose cool, balanced or performance.\n";continue;}catai::apply_comfort(selected,*c);rate=c->rate;comfort_mode=c->name;}
