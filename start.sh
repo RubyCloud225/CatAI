@@ -3,12 +3,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ $# -ne 0 ]]; then
-    echo 'Usage: bash start.sh (optional CATAI_GGUF=/absolute/model/path)' >&2
+APP="$ROOT/build/catai"
+if [[ $# -eq 1 && $1 == --gui ]]; then
+    APP="$ROOT/build/catai-desktop"
+elif [[ $# -ne 0 ]]; then
+    echo 'Usage: bash start.sh [--gui] (optional CATAI_GGUF=/absolute/model/path)' >&2
     exit 2
 fi
-if [[ ! -x "$ROOT/build/catai" ]]; then
-    echo 'CatAI is not built. See COMMANDS.md for the native build command.' >&2
+if [[ ! -x "$APP" ]]; then
+    echo "CatAI executable is not built: $APP. See COMMANDS.md for native build commands." >&2
     exit 1
 fi
 
@@ -76,7 +79,7 @@ fi
 cd "$ROOT"
 if [[ -z "$SERVER_PID" ]]; then
     # No child server to manage: preserve the original exec-based launcher.
-    exec "$ROOT/build/catai" --profile advanced-eco --gguf "$MODEL" --interactive
+    exec "$APP" --profile advanced-eco --gguf "$MODEL" --interactive
 fi
 # Keep the owner shell alive until CatAI exits so the EXIT trap can reap Ollama.
-"$ROOT/build/catai" --profile advanced-eco --gguf "$MODEL" --interactive
+"$APP" --profile advanced-eco --gguf "$MODEL" --interactive
