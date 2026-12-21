@@ -41,14 +41,28 @@ directory is required. A distributable .app bundle is not yet provided.
   Markdown is formatted, with fenced code blocks and a Copy button for each.
   Generated Markdown cannot load external images/files or open links
   automatically. Source code is text only and never executed by the renderer.
-- The model picker queries local Ollama tags at startup and prefers
-  qwen2.5-coder:7b when installed. Models use Ollama's own model templates.
-  DeepSeek-R1 14B additionally has a native GGUF entry when the llama.cpp
-  backend is enabled; native pacing/comfort/reasoning controls are available
-  in that mode. Other models use backend-managed generation, still subject
-  to CatAI's resource admission. Explicit CATAI_GGUF continues to use the
-  existing native fixed-model launch path. No automatic model downloads.
-
+- The model picker queries local Ollama tags at startup. Known Qwen2.5-Coder
+  instruction tags and DeepSeek-R1 1.5B/14B get an additional native GGUF
+  entry when llama.cpp is enabled. The native path uses the appropriate model
+  prompt format and paced decoding. Other models use Ollama's own templates.
+  Explicit CATAI_GGUF continues to use the existing fixed DeepSeek-format
+  launch path. No automatic downloads.
+- Comfort is available for all local models, defaults to Cool, and controls
+  batch size, thread budget and between-request rest (20/15/5 seconds).
+  Cool waits for nominal thermal admission after a FAIR reading. Native
+  decoding also pauses for the selected working/rest intervals and emits
+  cooling phases to Nebula. Cool also pauses native decoding on FAIR and
+  waits for nominal recovery (bounded to two minutes). Ollama cannot pause
+  an in-flight request; its
+  controls cover admission, request limits, unloading, thermal cancellation
+  and rest between requests. The OS thermal state is visible in the GUI.
+- Answer length is selectable (2048/4096/8192 requested tokens, default 4096).
+  Native DeepSeek gets a separate reasoning allowance, native Qwen goes
+  directly to its answer. The existing thermal controller's 512-token hard
+  ceiling for non-nominal or unavailable telemetry remains in effect.
+  Any model stop/length limit is shown in the transcript. These are ceilings,
+  not guaranteed output lengths; model EOS and context limits may also end
+  a response.
 - Open an operator-selected project and double-click a UTF-8 source file.
 - Edit and explicitly save regular text files up to 1 MiB. Files are never
   automatically changed by the assistant.
