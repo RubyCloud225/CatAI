@@ -1,4 +1,5 @@
 #include "MidnightWindow.hpp"
+#include "NebulaIcon.hpp"
 #include "catai/LlamaBackend.hpp"
 #include "catai/OllamaClient.hpp"
 #include <QApplication>
@@ -20,6 +21,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName("CatAI");
     app.setStyle("Fusion");
+    catai::desktop::installNebulaIcon();
     const bool preview = argc == 2 && std::string_view(argv[1]) == "--preview";
     auto options = preview ? catai::cli::Options{} : catai::cli::parse_options(argc, argv, false);
     if (options.help) {
