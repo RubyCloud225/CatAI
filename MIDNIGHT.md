@@ -31,6 +31,18 @@ directory is required. A distributable .app bundle is not yet provided.
 
 ## Desktop alpha
 
+- The desktop opens in an agent-first landing screen. Nebula sits above a
+  central prompt; sending opens the conversation, and Open project reveals
+  the coding workspace without losing the chat. Chat/Workspace toggles
+  between views; Settings contains inference controls and model refresh.
+- The model picker queries local Ollama tags at startup and prefers
+  qwen2.5-coder:7b when installed. Models use Ollama's own model templates.
+  DeepSeek-R1 14B additionally has a native GGUF entry when the llama.cpp
+  backend is enabled; native pacing/comfort/reasoning controls are available
+  in that mode. Other models use backend-managed generation, still subject
+  to CatAI's resource admission. Explicit CATAI_GGUF continues to use the
+  existing native fixed-model launch path. No automatic model downloads.
+
 - Open an operator-selected project and double-click a UTF-8 source file.
 - Edit and explicitly save regular text files up to 1 MiB. Files are never
   automatically changed by the assistant.
