@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -26,6 +27,7 @@ inline double ease(double t) { t=std::clamp(t,0.0,1.0); return t*t*(3-2*t); }
 inline constexpr double pi=3.14159265358979323846;
 struct Pose {
     double x{}, z{}, yaw{-0.65}, gait{}, stride{}, curl{};
+    double stretch{}, jump{}, headTurn{}, headTilt{}, blink{}, earTwitch{}, yawn{};
 };
 inline constexpr double sleepTime=25.0;
 
@@ -39,6 +41,32 @@ inline Pose idlePose(double seconds) {
             a+std::atan2((.28-1.05)*std::sin(a)*std::cos(a),
                          1.05*std::cos(a)*std::cos(a)+.28*std::sin(a)*std::sin(a))
                  -.65*(1-stride), seconds*8.7, stride, ease((seconds-20)/5)};
+}
+// Simple continuous action curves. The UI supplies elapsed seconds, not frames.
+inline double pulse(double t) { return std::sin(pi*std::clamp(t,0.0,1.0)); }
+inline Pose wakePose(Pose from,double t) {
+    const double rise=ease(t/.65), settle=ease(t/2.2);
+    Pose p=idlePose(0);
+    p.x=from.x*(1-settle); p.z=from.z*(1-settle);
+    p.yaw+=std::remainder(from.yaw-p.yaw,2*pi)*(1-settle);
+    p.curl=from.curl*(1-rise);
+    p.stretch=pulse((t-.45)/1.65)*from.curl;
+    p.yawn=pulse((t-.60)/.85)*from.curl;
+    p.blink=pulse((t-.45)/1.2)*from.curl;
+    return p;
+}
+inline Pose buildPose(double t,bool success) {
+    Pose p=idlePose(0); p.gait=t*10;
+    if(success) {
+        p.jump=.34*pulse((t-.25)/.65)+.18*pulse((t-1.0)/.55);
+        p.earTwitch=.15*pulse(t/1.75);
+        p.headTilt=.16*pulse(t/1.75);
+    } else {
+        p.earTwitch=-.48*pulse(t/1.8);
+        p.headTilt=-.20*pulse(t/1.8);
+        p.blink=.55*pulse(t/1.5);
+    }
+    return p;
 }
 struct Image {
     int width{}, height{};
@@ -62,10 +90,11 @@ class Renderer {
         return {c*v.x+s*v.z,v.y,-s*v.x+c*v.z};
     }
     Screen project(Vec position, Vec normal) const {
-        const Vec p=rotate(position)+Vec{pose_.x,0,pose_.z};
+        const Vec p=rotate(position)+Vec{pose_.x,pose_.jump,pose_.z};
         return {image_.width*0.5+scale_*dot(p,right_),
                 image_.height*0.81-scale_*dot(p,up_),dot(p,view_),
-                0.47+0.53*std::max(0.0,dot(rotate(normal),light_))};
+                0.53+0.43*std::max(0.0,dot(rotate(normal),light_))+
+                0.13*std::pow(std::max(0.0,1.0-dot(rotate(normal),view_)),3)};
     }
     static double edge(Screen a, Screen b,double x,double y) {
         return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
@@ -113,20 +142,68 @@ class Renderer {
     void link(Vec a,Vec b,double radius,Color color) {
         ellipsoid((a+b)*.5,{std::sqrt(dot(b-a,b-a))*.5+radius*.65,radius,radius},color,b-a,7,12);
     }
+    template<std::size_t N>
+    void tube(const std::array<Vec,N>& points,double base,double tip,Color color) {
+        static_assert(N>=2);
+        constexpr int rings=static_cast<int>((N-1)*7), slices=16;
+        const auto sample=[&](double t) {
+            const double q=std::clamp(t,0.0,1.0)*(N-1);
+            const auto i=std::min(N-2,static_cast<std::size_t>(q));
+            const double u=q-i;
+            const Vec a=points[i?i-1:0], b=points[i], c=points[i+1], d=points[std::min(N-1,i+2)];
+            return (b*2+(c-a)*u+(a*2-b*5+c*4-d)*(u*u)+
+                    (b*3-a-c*3+d)*(u*u*u))*.5;
+        };
+        std::array<Screen,slices> prev{};
+        Vec previousAxis{};
+        for(int i=0;i<=rings;++i) {
+            const double t=double(i)/rings;
+            const Vec center=sample(t);
+            const Vec tangent=unit(sample(t+.001)-sample(t-.001));
+            // Parallel-transport the ring orientation to avoid twisting at
+            // near-vertical segments, especially in the moving legs.
+            Vec a=i?unit(previousAxis-tangent*dot(previousAxis,tangent)):Vec{};
+            if(dot(a,a)<.1)
+                a=unit(cross(tangent,std::abs(tangent.y)>.98?Vec{0,0,1}:Vec{0,1,0}));
+            previousAxis=a;
+            const Vec b=cross(tangent,a);
+            // Keep the final cross-section round rather than pointed.
+            const double radius=(base*(1-t)+tip*t)*std::sqrt(std::clamp((1-t)*8.,0.,1.));
+            std::array<Screen,slices> ring{};
+            for(int j=0;j<slices;++j) {
+                const double angle=2*pi*j/slices;
+                const Vec n=a*std::cos(angle)+b*std::sin(angle);
+                ring[j]=project(center+n*radius,unit(n+tangent*(t>.875?(t-.875)*4:0)));
+            }
+            if(i) for(int j=0;j<slices;++j) {
+                const int k=(j+1)%slices;
+                triangle(prev[j],ring[j],ring[k],color);
+                triangle(prev[j],ring[k],prev[k],color);
+            }
+            prev=ring;
+        }
+    }
+    Vec headAxis(Vec v) const {
+        const double c=std::cos(pose_.headTurn),s=std::sin(pose_.headTurn);
+        v={c*v.x+s*v.z,v.y,-s*v.x+c*v.z};
+        const double a=std::cos(pose_.headTilt),b=std::sin(pose_.headTilt);
+        return {a*v.x-b*v.y,b*v.x+a*v.y,v.z};
+    }
     void face(Vec a,Vec b,Vec c,Color color) {
         Vec n=unit(cross(b-a,c-a));
         if(dot(rotate(n),view_)<0) n=n*(-1);
         triangle(project(a,n),project(b,n),project(c,n),color);
     }
     void ear(Vec head,double side,Color fur,Color pink) {
-        const Vec a=head+Vec{.15,.25,side*.13};
-        const Vec b=head+Vec{.11,.22,side*.42};
-        const Vec tip=head+Vec{-.015,.68,side*.37};
-        const Vec back=head+Vec{-.19,.24,side*.29};
+        const auto pt=[&](Vec v){return head+headAxis(v);};
+        const Vec a=pt({.13,.21,side*.10});
+        const Vec b=pt({.08,.17,side*.36});
+        const Vec tip=pt({-.06,.60+.10*pose_.earTwitch,side*(.28-.18*pose_.earTwitch)});
+        const Vec back=pt({-.18,.19,side*.24});
         face(a,b,tip,fur); face(b,back,tip,fur);
         face(back,a,tip,fur); face(a,back,b,fur);
         const Vec center=(a+b+tip)*(1.0/3);
-        const auto inner=[&](Vec v){return mix(center,v,.68)+Vec{.013,0,0};};
+        const auto inner=[&](Vec v){return mix(center,v,.68)+headAxis({.013,0,0});};
         face(inner(a),inner(b),inner(tip),pink);
     }
 public:
@@ -136,45 +213,66 @@ public:
         scale_(std::min(h/2.38,w/5.0)) {}
 
     Image draw() {
-        const Color fur{229,166,117}, cream{255,222,181}, pink{234,147,158},
-                    dark{65,42,63}, paw{245,196,151}, stripe{198,131,91};
-        const double c=pose_.curl, k=pose_.stride;
-        const double bob=.035*k*std::sin(2*pose_.gait);
-        const Vec body=mix({-.19,.68+bob,0},{-.22,.42,0},c);
-        const Vec head=mix({.43,1.04+bob,0},{.39,.48,.21},c);
-        ellipsoid(body,{.73-.10*c,.42,.39+.07*c},fur);
-        // Four articulated legs. Opposite diagonal pairs share a walk cycle.
+        const Color fur{147,151,192}, muzzle{177,178,209}, pink{148,112,149},
+                    dark{34,31,54}, iris{156,205,119}, paw{151,154,194}, glint{248,248,255};
+        const double c=pose_.curl, k=pose_.stride, st=pose_.stretch;
+        const double bob=.025*k*std::sin(2*pose_.gait);
+        const double breath=.014*(1-c)*std::sin(pose_.gait*.35);
+        const Vec body=mix({-.19-.08*st,.77+bob-.12*st,0},{-.24,.38,0},c);
+        const Vec head=mix({.48+.32*st,1.12+bob-.42*st,0},{.36,.40,.26},c);
+        // A long rounded torso and integrated neck.
+        ellipsoid(body,{.83+.13*st-.16*c,.36+breath,.34+.09*c},fur,{1,0,0},20,30);
+        // Neck blends well inside the torso and head rather than forming a collar.
+        ellipsoid(mix({.35+.12*st,.93-.24*st+bob,0},{.12,.37,.08},c),
+                  {.32,.29-.06*c,.26},fur,{.5,1,0},14,22);
         for(int front=0;front<2;++front) for(int side=-1;side<=1;side+=2) {
-            const double x=front?.30:-.56;
+            const double x=front?.34:-.58;
             const double phase=pose_.gait+((front==(side>0))?0:pi);
-            const Vec hip=mix({x,.60+bob,side*.27},{x*.74,.30,side*.25},c);
-            const Vec foot=mix({x+.22*k*std::sin(phase),.12+.14*k*std::max(0.0,std::cos(phase)),side*.29},
-                               {x*.45+.15,.12,side*.27},c);
-            const Vec knee=mix(hip,foot,.54)+Vec{front?-.035:.08,0,0};
-            link(hip,knee,.145,fur); link(knee,foot,.105,fur);
-            ellipsoid(foot,{.18,.115,.13},paw);
+            const Vec hip=mix({x,.68+bob-(front?.22*st:0),side*.21},{x*.72,.27,side*.25},c);
+            const Vec foot=mix({x+.21*k*std::sin(phase)+(front?.46*st:0),
+                .085+.11*k*std::max(0.0,std::cos(phase))+.07*pose_.jump,side*.23},
+                {x*.43+.15,.09,side*.27},c);
+            const Vec knee=mix(hip,foot,.51)+Vec{front?-.04:.12,0,0};
+            tube(std::array<Vec,4>{hip,knee,foot,foot+Vec{.08,0,0}},front?.125:.15,.085,fur);
+            ellipsoid(foot+Vec{.035,0,0},{.17,.085,.112},paw,{1,0,0},10,18);
         }
-        // Tapered articulated tail, rounding the front of the sleeping cat.
-        const Vec standing[]={{-.77,.72,0},{-1.03,.85,0},{-1.19,1.11,.02},
-                              {-1.14,1.39,.05},{-.96,1.52,.13},{-.78,1.48,.2}};
-        const Vec sleeping[]={{-.71,.42,0},{-.77,.30,.33},{-.49,.20,.57},
-                              {-.09,.18,.65},{.34,.18,.59},{.54,.21,.42}};
-        for(int i=0;i<5;++i) {
-            Vec a=mix(standing[i],sleeping[i],c),b=mix(standing[i+1],sleeping[i+1],c);
-            a.z+=.10*(1-c)*std::sin(pose_.gait*.55+i*.55);
-            b.z+=.10*(1-c)*std::sin(pose_.gait*.55+(i+1)*.55);
-            link(a,b,.112-.009*i,i==4?stripe:fur);
+        // A single smooth swept tail mesh, relaxed behind the cat and wrapped
+        // along the floor when curled. No separate links or visible joints.
+        const std::array<Vec,7> standing{{{-.76,.77,0},{-1.01,.65,-.02},{-1.27,.43,.02},
+            {-1.50,.23,.08},{-1.65,.19,.24},{-1.64,.24,.43},{-1.55,.29,.55}}};
+        const std::array<Vec,7> sleeping{{{-.69,.39,0},{-.80,.29,.27},{-.66,.18,.56},
+            {-.36,.14,.67},{-.02,.13,.72},{.33,.13,.66},{.61,.14,.44}}};
+        std::array<Vec,7> tail{};
+        for(std::size_t i=0;i<tail.size();++i) {
+            tail[i]=mix(standing[i],sleeping[i],c);
+            tail[i].z+=.16*(1-c)*double(i)/6*std::sin(pose_.gait*.55+i*.4);
+            tail[i].y+=.10*pose_.jump*double(i)/6;
         }
-        ellipsoid(head,{.48,.44,.45},fur);
+        tube(tail,.136,.065,fur);
+        // Head, movable ears and facial features share an articulated transform.
+        const auto hp=[&](Vec v){return head+headAxis(v);};
+        ellipsoid(head,{.39,.37,.36},fur,headAxis({1,0,0}),17,26);
         ear(head,-1,fur,pink); ear(head,1,fur,pink);
-        // Cheeks and nose are geometry rather than screen-space stickers.
+        const double open=std::clamp(1-c-pose_.blink,0.0,1.0);
         for(int side=-1;side<=1;side+=2) {
-            ellipsoid(head+Vec{.36,-.14,side*.15},{.18,.17,.20},cream);
-            const Vec eye=head+Vec{.345,.095,side*.27};
-            ellipsoid(eye,{.055,.096*(1-c)+.012,.058},dark);
-            if(c<.8) ellipsoid(eye+Vec{.036,.034,.018*side},{.025,.024,.022},{255,245,222}, {1,0,0},6,10);
+            ellipsoid(hp({.29,-.115,side*.115}),{.136,.118,.145},muzzle,headAxis({1,0,0}));
+            const Vec normal=unit({.84,.1,side*.54});
+            const Vec e{.288,.075,side*.220};
+            ellipsoid(hp(e),{.035,.101*open+.010,.092},dark,headAxis(normal),12,20);
+            if(open>.15) {
+                ellipsoid(hp(e+normal*.026),{.017,.081*open,.081},iris,headAxis(normal),12,18);
+                ellipsoid(hp(e+normal*.039),{.009,.072*open,.049},dark,headAxis(normal),10,16);
+                ellipsoid(hp(e+normal*.047+Vec{0,.030,side*.014}),{.014,.018,.015},glint,headAxis(normal),6,10);
+            }
+            for(int i=0;i<3;++i) {
+                const Vec a=hp({.30,-.13-.025*i,side*.17});
+                const Vec b=hp({.29-.045*i,-.07-.06*i,side*(.39+.035*i)});
+                link(a,b,.005,muzzle);
+            }
         }
-        ellipsoid(head+Vec{.505,-.08,0},{.053,.055,.082},pink);
+        ellipsoid(hp({.418,-.055,0}),{.036,.041,.060},pink,headAxis({1,0,0}));
+        if(pose_.yawn>.05)
+            ellipsoid(hp({.374,-.20,0}),{.035,.09*pose_.yawn,.075},dark,headAxis({1,0,0}));
         return std::move(image_);
     }
 };
