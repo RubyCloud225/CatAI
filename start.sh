@@ -1,17 +1,82 @@
 #!/usr/bin/env bash
-# Operator launcher: no downloads, builds, sandbox provisioning or eval.
+# Operator launcher: local Ollama discovery; no downloads, builds or sandbox provisioning.
 set -euo pipefail
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ $# -ne 0 ]]; then echo 'Usage: bash start.sh (optional CATAI_GGUF=/absolute/model/path)' >&2; exit 2; fi
-if [[ ! -x "$ROOT/build/catai" ]]; then echo 'CatAI is not built. See COMMANDS.md for the native build command.' >&2; exit 1; fi
+if [[ $# -ne 0 ]]; then
+    echo 'Usage: bash start.sh (optional CATAI_GGUF=/absolute/model/path)' >&2
+    exit 2
+fi
+if [[ ! -x "$ROOT/build/catai" ]]; then
+    echo 'CatAI is not built. See COMMANDS.md for the native build command.' >&2
+    exit 1
+fi
+
+SERVER_PID=''
+SERVER_LOG=''
+cleanup() {
+    # Only terminate a server launched by this shell. Never stop an existing server.
+    if [[ -n "$SERVER_PID" ]]; then
+        if kill -0 "$SERVER_PID" 2>/dev/null; then
+            kill "$SERVER_PID" 2>/dev/null || true
+            for _ in {1..10}; do
+                kill -0 "$SERVER_PID" 2>/dev/null || break
+                sleep 0.1
+            done
+            if kill -0 "$SERVER_PID" 2>/dev/null; then
+                kill -KILL "$SERVER_PID" 2>/dev/null || true
+            fi
+        fi
+        wait "$SERVER_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+ollama_ready() {
+    curl --noproxy '*' --silent --fail --connect-timeout 1 --max-time 1         --output /dev/null http://127.0.0.1:11434/api/tags
+}
+
 MODEL="${CATAI_GGUF:-}"
 if [[ -z "$MODEL" ]]; then
     command -v ollama >/dev/null || { echo 'Ollama not found. Set CATAI_GGUF to an existing GGUF file.' >&2; exit 1; }
+    command -v curl >/dev/null || { echo 'curl is required for local Ollama readiness checks.' >&2; exit 1; }
+
+    # Match the native CatAI client's loopback endpoint, not a remote OLLAMA_HOST.
+    export OLLAMA_HOST=127.0.0.1:11434
+    if ! ollama_ready; then
+        SERVER_LOG="$(mktemp "${TMPDIR:-/tmp}/catai-ollama.XXXXXX")"
+        echo "Starting local Ollama server (log: $SERVER_LOG)"
+        ollama serve >"$SERVER_LOG" 2>&1 &
+        SERVER_PID=$!
+        ready=false
+        for _ in {1..20}; do
+            if ollama_ready; then ready=true; break; fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
+            sleep 1
+        done
+        if [[ "$ready" != true ]]; then
+            echo "Ollama did not become ready. See $SERVER_LOG or set CATAI_GGUF." >&2
+            exit 1
+        fi
+    else
+        echo 'Local Ollama server already running.'
+    fi
+
     MODFILE="$(ollama show --modelfile deepseek-r1:14b)" || { echo 'Cannot locate local DeepSeek-R1 14B. Check Ollama or set CATAI_GGUF.' >&2; exit 1; }
     MODEL="$(printf '%s\n' "$MODFILE" | sed -n 's/^FROM //p' | sed -n '1p')"
     # Ollama may quote paths containing spaces.
     if [[ "$MODEL" == \"*\" ]]; then MODEL="${MODEL:1:${#MODEL}-2}"; fi
 fi
-if [[ "$MODEL" != /* || ! -f "$MODEL" || ! -r "$MODEL" ]]; then echo 'Model must be a readable local file with an absolute path. Set CATAI_GGUF explicitly.' >&2; exit 1; fi
+
+if [[ "$MODEL" != /* || ! -f "$MODEL" || ! -r "$MODEL" ]]; then
+    echo 'Model must be a readable local file with an absolute path. Set CATAI_GGUF explicitly.' >&2
+    exit 1
+fi
+
 cd "$ROOT"
-exec "$ROOT/build/catai" --profile advanced-eco --gguf "$MODEL" --interactive
+if [[ -z "$SERVER_PID" ]]; then
+    # No child server to manage: preserve the original exec-based launcher.
+    exec "$ROOT/build/catai" --profile advanced-eco --gguf "$MODEL" --interactive
+fi
+# Keep the owner shell alive until CatAI exits so the EXIT trap can reap Ollama.
+"$ROOT/build/catai" --profile advanced-eco --gguf "$MODEL" --interactive
