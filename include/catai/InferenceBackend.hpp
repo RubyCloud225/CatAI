@@ -24,11 +24,12 @@ public:
     virtual ~InferenceBackend() = default;
     virtual bool supports_streaming() const {return false;}
     virtual void set_stream(Stream stream) {stream_=std::move(stream);}
+    virtual void set_cooling(std::function<void(bool)> cooling) {cooling_=std::move(cooling);}
     virtual bool set_rate(int) {return false;}
     virtual std::vector<std::string> models() = 0;
     virtual InferenceResult generate(const Profile&, const std::string&, Cancel = {}) = 0;
     virtual InferenceResult generate_patch(const Profile&, const std::string&, Cancel = {}) {throw std::runtime_error("Structured amendments require the direct GGUF backend");}
     virtual void unload(const Profile&) = 0;
-protected: Stream stream_;
+protected: Stream stream_; std::function<void(bool)> cooling_;
 };
 }
