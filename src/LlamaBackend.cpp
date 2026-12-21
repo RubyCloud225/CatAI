@@ -22,7 +22,7 @@ struct LlamaBackend::State {
     std::unique_ptr<llama_model,decltype(&llama_model_free)> model{nullptr,llama_model_free};
     int gpu_layers=-1;
 };
-LlamaBackend::LlamaBackend(std::string path,int rate):path_(std::move(path)),rate_(rate){}
+LlamaBackend::LlamaBackend(std::string path,int rate,NativeModelFormat format):path_(std::move(path)),rate_(rate),format_(format){}
 LlamaBackend::~LlamaBackend()=default;
 void LlamaBackend::unload(const Profile&){state_.reset();}
 InferenceResult LlamaBackend::generate(const Profile& p,const std::string& prompt,Cancel cancel) {
@@ -33,6 +33,8 @@ InferenceResult LlamaBackend::generate_patch(const Profile& p,const std::string&
 }
 InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& prompt,Cancel cancel,GenerationMode mode) {
     const bool structured=mode==GenerationMode::StructuredPatch;
+    const bool plain=format_==NativeModelFormat::Qwen25Coder;
+    if(structured && plain) throw std::runtime_error("Native Qwen structured patch mode is not enabled");
     using Clock=Pacer::Clock;
     auto check=[&]{if(cancel&&cancel())throw Cancelled();};
     auto ns=[](auto d){return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count();};
@@ -54,9 +56,8 @@ InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& 
     check();
     InferenceResult r; r.load_ns=ns(Clock::now()-start);
     const auto* vocab=llama_model_get_vocab(model.get());
-    // Explicit DeepSeek R1 distilled chat format, not a generic GGUF chat renderer.
-    const bool direct=p.reasoning_tokens==0;
-    const std::string input="<｜User｜>"+prompt+"<｜Assistant｜><think>\n"+(direct?"</think>\n":"");
+    const bool direct=plain || p.reasoning_tokens==0;
+    const std::string input=native_prompt(format_,prompt,direct);
     if(input.size()>1000000)throw std::runtime_error("Prompt too large");
     auto n=llama_tokenize(vocab,input.data(),static_cast<int32_t>(input.size()),nullptr,0,true,true);
     if(n>=0)throw std::runtime_error("Unexpected token count");
@@ -68,12 +69,25 @@ InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& 
     RepetitionDetector repetition;ReasoningProgress progress;bool stagnant=false;
     auto checkpoint=[&]{
         check();
-        if(schedule.due(Clock::now())){
+        const auto thermal=native_thermal_state();
+        bool elevated=p.require_nominal_start && thermal==ThermalState::Fair;
+        if(schedule.due(Clock::now()) || elevated){
             const auto begin=Clock::now();
             std::cerr<<"\n[resource] Intermediate cooldown ("<<policy.cooling_seconds<<" s)\n";
+            if(cooling_) cooling_(true);
             const auto until=begin+std::chrono::seconds(policy.cooling_seconds);
-            while(Clock::now()<until){check();std::this_thread::sleep_until(std::min(until,Clock::now()+std::chrono::milliseconds(100)));}
+            const auto deadline=begin+std::chrono::minutes(2);
+            while(true) {
+                check();
+                const auto temperature=native_thermal_state();
+                if(p.require_nominal_start && temperature==ThermalState::Fair) elevated=true;
+                const auto now=Clock::now();
+                if(now>=until && (!elevated || temperature==ThermalState::Nominal)) break;
+                if(now>=deadline) throw std::runtime_error("Native cooling timed out before nominal recovery");
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
             check();r.cooling_ns+=ns(Clock::now()-begin);schedule.resumed(Clock::now());r.cooling_cycles=schedule.cycles();
+            if(cooling_) cooling_(false);
         }
         r.final_rate=adaptive_rate(rate_,native_thermal_state(),schedule.cycles(),policy.adaptive);
     };
@@ -98,17 +112,24 @@ InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& 
     SamplerPtr answer_sampler(nullptr,llama_sampler_free);
     if(structured)answer_sampler=make_sampler(true);
     auto eval=Clock::now(); std::string output; ThinkSplitter splitter([&](bool thinking,std::string_view text){if(thinking&&!direct&&policy.stagnation)progress.feed(text);if(stream_&&(!thinking||!direct))stream_(thinking,text);});
-    if(direct){output="</think>\n";splitter.feed(output);}
+    if(direct) {
+        if(!plain) output="</think>\n";
+        splitter.feed("</think>\n");
+    }
     const int budget=generation_capacity(p,n);
     r.reason="length";
     int occupied=n;
     // Closing delimiter is injected into the model context, not merely the display.
     const std::string closing="\n</think>\n";
-    auto close_n=llama_tokenize(vocab,closing.data(),static_cast<int32_t>(closing.size()),nullptr,0,false,true);
-    if(close_n>=0)throw std::runtime_error("Cannot tokenize reasoning delimiter");
-    std::vector<llama_token> closing_tokens(static_cast<size_t>(-close_n));
-    close_n=llama_tokenize(vocab,closing.data(),static_cast<int32_t>(closing.size()),closing_tokens.data(),static_cast<int32_t>(closing_tokens.size()),false,true);
-    if(close_n<=0)throw std::runtime_error("Cannot tokenize reasoning delimiter");
+    int32_t close_n=0;
+    std::vector<llama_token> closing_tokens;
+    if(!plain) {
+        close_n=llama_tokenize(vocab,closing.data(),static_cast<int32_t>(closing.size()),nullptr,0,false,true);
+        if(close_n>=0)throw std::runtime_error("Cannot tokenize reasoning delimiter");
+        closing_tokens.resize(static_cast<size_t>(-close_n));
+        close_n=llama_tokenize(vocab,closing.data(),static_cast<int32_t>(closing.size()),closing_tokens.data(),static_cast<int32_t>(closing_tokens.size()),false,true);
+        if(close_n<=0)throw std::runtime_error("Cannot tokenize reasoning delimiter");
+    }
     auto decode=[&](llama_token token){checkpoint();auto t=Clock::now();if(llama_decode(ctx.get(),llama_batch_get_one(&token,1))!=0)throw std::runtime_error("Token decode failed");llama_synchronize(ctx.get());++occupied;if(!wait(t))throw Cancelled();};
     while(r.tokens<budget){
         checkpoint();
@@ -133,7 +154,10 @@ InferenceResult LlamaBackend::generate_impl(const Profile& p,const std::string& 
     if(r.reason=="length"&&occupied>=p.context)r.reason="context_limit";
     else if(r.reason=="length"&&p.answer_tokens>=0&&r.answer_count>=p.answer_tokens)r.reason="answer_limit";
     splitter.finish();r.progress_windows=progress.windows();r.progress_alerts=progress.alerts();r.progress_similarity=progress.similarity();check();r.evaluation_ns=ns(Clock::now()-eval);r.total_ns=ns(Clock::now()-start);
-    auto end=output.find("</think>");if(end!=std::string::npos){r.thinking=output.substr(0,end);r.text=output.substr(end+8);}else{r.thinking=output;r.text="No final answer produced within the reasoning budget.";}
+    if(plain) r.text=std::move(output);
+    else {
+        auto end=output.find("</think>");if(end!=std::string::npos){r.thinking=output.substr(0,end);r.text=output.substr(end+8);}else{r.thinking=output;r.text="No final answer produced within the reasoning budget.";}
+    }
     return r;
 }
 }
