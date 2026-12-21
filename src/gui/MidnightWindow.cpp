@@ -1,6 +1,8 @@
 #include "MidnightWindow.hpp"
 #include "Mascot.hpp"
 #include "CodeHighlighter.hpp"
+#include "ChatTranscript.hpp"
+#include "AgentSurface.hpp"
 #include "catai/Comfort.hpp"
 #include "catai/InferenceSession.hpp"
 #include "catai/LlamaBackend.hpp"
@@ -10,6 +12,7 @@
 #include <QApplication>
 #include <QPalette>
 #include <QStyleHints>
+#include <QStyle>
 #include <QByteArray>
 #include <QKeySequence>
 #include <QKeyEvent>
@@ -28,6 +31,7 @@
 #include <QFileSystemModel>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
@@ -74,6 +78,8 @@ namespace {
 using namespace catai;
 using catai::desktop::CatBadge;
 using catai::desktop::CodeHighlighter;
+using catai::desktop::ChatTranscript;
+using catai::desktop::AgentSurface;
 constexpr qsizetype max_file_bytes = 1024 * 1024;
 constexpr qsizetype max_prompt_bytes = 32768;
 
@@ -85,10 +91,24 @@ QString theme() {
     return QStringLiteral(R"QSS(
 QWidget { background: #171220; color: #e8e2ef; font-size: 13px; }
 QMainWindow, QSplitter { background: #171220; }
-QWidget#agentSurface { background: #171220; }
+QWidget#agentSurface, QWidget#agentColumn, QWidget#nebulaView { background: transparent; }
+QFrame#composerShell[landing="true"] { border: 1px solid #d0a5ff; background: #2d2140; }
+QWidget#messageContent, QWidget#messageRow, QWidget#markdownPanel { background: transparent; }
+QFrame#userMessage { background: #30263f; border: 1px solid #4c3a62; border-radius: 14px; }
+QFrame#assistantMessage { background: transparent; border: none; }
+QLabel#messageCaption { background: transparent; color: #b9a4d3; font-size: 12px; font-weight: 600; }
+QLabel#chatNotice { background: transparent; color: #daa5ad; padding: 6px 12px; }
+QTextBrowser#chatProse { background: transparent; border: none; color: #e8e2ef; selection-background-color: #514064; }
+QFrame#codeCard { background: #211b2c; border: 1px solid #443451; border-radius: 10px; }
+QLabel#codeLanguage { background: transparent; color: #baacca; font-size: 12px; }
+QPlainTextEdit#chatCode { background: #171321; border: 1px solid #342940; padding: 5px; color: #e7dfef; }
+QPushButton#copyCode { background: #342941; border: 1px solid #514065; padding: 4px 10px; font-size: 11px; }
+QPushButton#copyCode:hover { background: #49385b; }
+QToolButton#reasoningToggle { background: #282135; color: #b8a3d1; border: 1px solid #463957; border-radius: 7px; padding: 6px 10px; }
+QToolButton#reasoningToggle:hover { background: #372b49; }
 QFrame#composerShell { background: #272035; border: 1px solid #ad8fdb; border-radius: 18px; }
-QPlainTextEdit#prompt { background: #272035; border: none; font-size: 18px; padding: 8px; }
-QPlainTextEdit#conversation { background: #171220; border: none; font-size: 15px; padding: 12px; }
+QPlainTextEdit#prompt { background: transparent; border: none; font-size: 18px; padding: 8px; }
+QScrollArea#conversation { background: #171220; border: none; }
 QLabel#localStatus { color: #96d7a2; background: transparent; }
 QPushButton#primary { border-radius: 16px; padding: 9px 18px; }
 QFrame#panel { background: #24212e; border: 1px solid #353043; border-radius: 10px; }
@@ -128,6 +148,9 @@ class MidnightWindow final : public QMainWindow {
     QSplitter* panes_=nullptr;
     QWidget *explorer_panel_=nullptr, *workspace_panel_=nullptr, *agent_column_=nullptr, *settings_panel_=nullptr;
     QVBoxLayout* agent_shell_=nullptr;
+    AgentSurface* agent_surface_=nullptr;
+    QFrame* composer_shell_=nullptr;
+    QGraphicsDropShadowEffect* composer_glow_=nullptr;
     QPushButton *workspace_toggle_=nullptr, *refresh_models_=nullptr;
     QLabel* local_status_=nullptr;
 
@@ -139,7 +162,8 @@ class MidnightWindow final : public QMainWindow {
     QProcess* build_process_ = nullptr;
     QPushButton* build_button_ = nullptr;
     QString root_, current_file_;
-    QPlainTextEdit *editor_ = nullptr, *chat_ = nullptr, *composer_ = nullptr, *activity_ = nullptr;
+    QPlainTextEdit *editor_ = nullptr, *composer_ = nullptr, *activity_ = nullptr;
+    ChatTranscript* chat_=nullptr;
     QLabel *file_label_ = nullptr, *project_label_ = nullptr, *state_ = nullptr, *model_label_ = nullptr;
     QPushButton *send_ = nullptr, *stop_ = nullptr, *new_chat_ = nullptr, *save_ = nullptr;
     QCheckBox* show_thinking_ = nullptr;
@@ -149,7 +173,7 @@ class MidnightWindow final : public QMainWindow {
     CatBadge* cat_ = nullptr;
     CodeHighlighter* highlighter_ = nullptr;
     std::unique_ptr<QStringDecoder> thinking_decoder_, answer_decoder_;
-    bool last_thinking_ = false, received_chunk_ = false, display_thinking_ = false;
+    bool display_thinking_ = false;
 
     QLabel* section(const QString& label) {
         auto* l = new QLabel(label); l->setObjectName("section"); return l;
@@ -197,22 +221,16 @@ class MidnightWindow final : public QMainWindow {
         if (kind == SessionEventKind::Phase) { setPhase(phase, status); return; }
         if (kind == SessionEventKind::Diagnostic) {
             log(qtext(data));
-            if(error) append(chat_,"\n"+qtext(data)+"\n");
+            if(error) chat_->notice(qtext(data));
             return;
         }
-        if (kind == SessionEventKind::ModelFinished) { append(chat_, "\n"); return; }
+        if (kind == SessionEventKind::ModelFinished) { chat_->finishTurn(); return; }
         if (thinking && !display_thinking_) return;
-        if (!received_chunk_ || last_thinking_ != thinking) {
-            append(chat_, thinking ? "\nReasoning (model-generated)\n" :
-                "\nCatAI · " + models_->currentText() + " · unverified answer\n");
-            received_chunk_ = true;
-            last_thinking_ = thinking;
-        }
         auto& decoder = thinking ? thinking_decoder_ : answer_decoder_;
         if (decoder) {
             const QByteArray bytes(data.data(), static_cast<qsizetype>(data.size()));
             const QString decoded = (*decoder)(bytes);
-            append(chat_, decoded);
+            chat_->appendChunk(thinking,decoded);
         }
     }
     void send() {
@@ -228,12 +246,10 @@ class MidnightWindow final : public QMainWindow {
         composer_->clear();
         has_chat_=true;
         refreshLayout();
-        append(chat_, "\nYou\n" + text + "\n");
-        received_chunk_ = false;
-        last_thinking_ = false;
         thinking_decoder_ = std::make_unique<QStringDecoder>(QStringDecoder::Utf8);
         answer_decoder_ = std::make_unique<QStringDecoder>(QStringDecoder::Utf8);
         display_thinking_ = show_thinking_->isChecked();
+        chat_->beginTurn(text,models_->currentText(),display_thinking_);
         busy_ = true; cancel_.store(false);
         setPhase(SessionPhase::Admitting);
         controls();
@@ -259,12 +275,13 @@ class MidnightWindow final : public QMainWindow {
                 catch (const std::exception& e) {
                     const std::string message(e.what());
                     QMetaObject::invokeMethod(this, [this, message] {
-                        log(qtext(message)); append(chat_,"\n"+qtext(message)+"\n");
+                        log(qtext(message)); chat_->notice(qtext(message));
                     }, Qt::QueuedConnection);
                 }
                 QMetaObject::invokeMethod(this, [this, rc] {
                     if (worker_.joinable()) worker_.join();
                     busy_ = false;
+                    chat_->finishTurn(rc);
                     setPhase(SessionPhase::Idle, rc);
                     controls();
                     if (close_pending_) { close_pending_ = false; QTimer::singleShot(0, this, [this] { close(); }); }
@@ -272,6 +289,8 @@ class MidnightWindow final : public QMainWindow {
             });
         } catch (const std::exception& e) {
             busy_ = false;
+            chat_->notice(qtext(e.what()));
+            chat_->finishTurn(1);
             setPhase(SessionPhase::Idle, 1);
             log(qtext(e.what()));
             controls();
@@ -422,6 +441,11 @@ class MidnightWindow final : public QMainWindow {
         agent_shell_->setStretch(1,home?0:1);
         agent_shell_->setStretch(2,home?1:0);
         cat_->setLandingMode(home,!workspace_open_);
+        agent_surface_->setGlowing(home);
+        composer_shell_->setProperty("landing",home);
+        composer_shell_->style()->unpolish(composer_shell_);
+        composer_shell_->style()->polish(composer_shell_);
+        composer_glow_->setEnabled(home);
         if(workspace_open_) panes_->setSizes({220,690,410});
         if(home) composer_->setFocus();
     }
@@ -597,22 +621,26 @@ class MidnightWindow final : public QMainWindow {
         center->setSizes({470, 150}); workspace_layout->addWidget(center, 1);
         layout->addWidget(workspace);
 
-        auto* assistant = new QWidget; assistant->setObjectName("agentSurface");
+        auto* assistant = new AgentSurface; agent_surface_=assistant;
         agent_shell_=new QVBoxLayout(assistant);
         agent_shell_->setContentsMargins(8,4,8,4); agent_shell_->setSpacing(0);
         agent_shell_->addStretch(1);
-        agent_column_=new QWidget; agent_column_->setObjectName("agentSurface");
+        agent_column_=new QWidget; agent_column_->setObjectName("agentColumn");
         agent_column_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         assistant_layout=new QVBoxLayout(agent_column_);
         assistant_layout->setContentsMargins(0,0,0,0); assistant_layout->setSpacing(0);
         agent_shell_->addWidget(agent_column_,0,Qt::AlignHCenter);
         agent_shell_->addStretch(1);
 
-        chat_ = new QPlainTextEdit; chat_->setObjectName("conversation"); chat_->setReadOnly(true);
-        chat_->document()->setMaximumBlockCount(5000);
+        chat_ = new ChatTranscript;
         assistant_layout->addWidget(chat_,1);
         cat_ = new CatBadge; assistant_layout->addWidget(cat_);
-        auto* shell=new QFrame; shell->setObjectName("composerShell");
+        auto* shell=new QFrame; shell->setObjectName("composerShell"); composer_shell_=shell;
+        composer_glow_=new QGraphicsDropShadowEffect(shell);
+        composer_glow_->setBlurRadius(36);
+        composer_glow_->setColor(QColor(174,112,255,130));
+        composer_glow_->setOffset(0,0);
+        shell->setGraphicsEffect(composer_glow_);
         auto* compose_layout=new QVBoxLayout(shell); compose_layout->setContentsMargins(12,10,12,10);
         composer_ = new QPlainTextEdit;
         composer_->setObjectName("prompt"); composer_->setPlaceholderText("What shall we build today?");
@@ -645,6 +673,7 @@ class MidnightWindow final : public QMainWindow {
         compose_layout->addWidget(settings_panel_); settings_panel_->hide();
         connect(settings_button,&QPushButton::toggled,settings_panel_,&QWidget::setVisible);
         assistant_layout->addWidget(shell);
+        agent_surface_->setGlowTarget(shell);
         state_ = new QLabel(backend_ ? "Ready" : "Preview mode"); state_->setObjectName("state");
         state_->setWordWrap(true); assistant_layout->addWidget(state_);
         connect(composer_, &QPlainTextEdit::textChanged, cat_, &CatBadge::notifyActivity);
