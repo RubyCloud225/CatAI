@@ -36,6 +36,8 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QRadialGradient>
 #include <QSaveFile>
 #include <QShortcut>
@@ -46,6 +48,7 @@
 #include <QTextCharFormat>
 #include <QLayout>
 #include <QString>
+#include <QStringList>
 #include <QStringDecoder>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -110,7 +113,9 @@ class MidnightWindow final : public QMainWindow {
     ThermalMonitor monitor_{native_thermal_state};
     std::thread worker_;
     std::atomic<bool> cancel_{false};
-    bool busy_ = false, close_pending_ = false;
+    bool busy_ = false, close_pending_ = false, building_ = false;
+    QProcess* build_process_ = nullptr;
+    QPushButton* build_button_ = nullptr;
     QString root_, current_file_;
     QPlainTextEdit *editor_ = nullptr, *chat_ = nullptr, *composer_ = nullptr, *activity_ = nullptr;
     QLabel *file_label_ = nullptr, *project_label_ = nullptr, *state_ = nullptr, *model_label_ = nullptr;
@@ -144,7 +149,8 @@ class MidnightWindow final : public QMainWindow {
     }
     void log(const QString& text) { activity_->appendPlainText(text); }
     void controls() {
-        send_->setEnabled(backend_ && !busy_);
+        send_->setEnabled(backend_ && !busy_ && !building_);
+        build_button_->setEnabled(!root_.isEmpty() && !busy_ && !building_);
         stop_->setEnabled(busy_);
         new_chat_->setEnabled(!busy_);
         comfort_->setEnabled(session_.direct && backend_ && !busy_);
@@ -181,7 +187,7 @@ class MidnightWindow final : public QMainWindow {
         }
     }
     void send() {
-        if (!backend_ || busy_) return;
+        if (!backend_ || busy_ || building_) return;
         const QString text = composer_->toPlainText();
         const QByteArray bytes = text.toUtf8();
         if (text.trimmed().isEmpty()) return;
@@ -273,6 +279,7 @@ class MidnightWindow final : public QMainWindow {
         return choice == QMessageBox::Discard || (choice == QMessageBox::Save && saveFile());
     }
     void openProject() {
+        if (building_) return;
         const QString selected = QFileDialog::getExistingDirectory(this, "Choose project", root_.isEmpty() ? QDir::homePath() : root_);
         if (selected.isEmpty() || !canLeave()) return;
         root_ = QFileInfo(selected).canonicalFilePath();
@@ -322,6 +329,47 @@ class MidnightWindow final : public QMainWindow {
         composer_->setPlainText(combined);
         composer_->setFocus();
     }
+    // Only an explicit operator action runs the existing CMake build. Never
+    // parse build commands from model output or start an unconfigured project.
+    void finishBuild(bool success, const QString& detail) {
+        if (!building_) return;
+        building_=false;
+        const QString message=(success ? QStringLiteral("Build succeeded") :
+                                         QStringLiteral("Build failed")) + detail;
+        log(message);
+        state_->setText(message);
+        cat_->setPhase(SessionPhase::Idle);
+        cat_->buildFinished(success);
+        controls();
+    }
+    void buildProject() {
+        if (busy_ || building_ || root_.isEmpty()) return;
+        const QString dir=QFileInfo(QDir(root_).filePath("build")).canonicalFilePath();
+        if (dir.isEmpty() || !withinRoot(dir) ||
+            !QFileInfo(QDir(dir).filePath("CMakeCache.txt")).isFile()) {
+            QMessageBox::information(this,"Build project",
+                "Configure a CMake build in the selected project's build directory first.");
+            return;
+        }
+        const QString cmake=QStandardPaths::findExecutable("cmake");
+        if(cmake.isEmpty()) {
+            QMessageBox::warning(this,"Build project","CMake was not found on PATH.");
+            return;
+        }
+        if (QMessageBox::question(this,"Build project",
+            "Run this project's existing CMake build? Build scripts can execute local code. "
+            "Only continue for a project you trust.\n\n" +
+            cmake + " --build " + dir + " --parallel 2",
+            QMessageBox::Yes | QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        if(editor_->document()->isModified() && !saveFile()) return;
+        building_=true;
+        state_->setText("Building…");
+        cat_->setPhase(SessionPhase::Admitting);
+        log("Operator started CMake build: " + dir);
+        controls();
+        build_process_->setWorkingDirectory(root_);
+        build_process_->start(cmake,QStringList{"--build",dir,"--parallel","2"});
+    }
     void buildUi() {
         auto* central = new QWidget;
         auto* outer = new QVBoxLayout(central);
@@ -335,6 +383,7 @@ class MidnightWindow final : public QMainWindow {
         model_label_->setObjectName("muted"); top->addWidget(model_label_);
         auto* open = button("Open project…", top);
         save_ = button("Save", top);
+        build_button_ = button("Build", top);
         outer->addLayout(top);
 
         auto* layout = new QSplitter(Qt::Horizontal);
@@ -380,7 +429,7 @@ class MidnightWindow final : public QMainWindow {
 
         auto* assistant = panel(assistant_layout);
         auto* mast = new QHBoxLayout;
-        auto* title = new QLabel("Your coding companion"); title->setStyleSheet("font-weight: 700; font-size: 15px;");
+        auto* title = new QLabel("Nebula"); title->setStyleSheet("font-weight: 700; font-size: 15px;");
         title->setWordWrap(true); mast->addWidget(title, 1);
         state_ = new QLabel(backend_ ? "Ready" : "Preview mode"); state_->setObjectName("state");
         mast->addWidget(state_); assistant_layout->addLayout(mast);
@@ -421,6 +470,22 @@ class MidnightWindow final : public QMainWindow {
         resize(1320, 810); setMinimumSize(1000, 660);
         connect(open, &QPushButton::clicked, this, [this] { openProject(); });
         connect(save_, &QPushButton::clicked, this, [this] { saveFile(); });
+        build_process_=new QProcess(this);
+        build_process_->setProcessChannelMode(QProcess::MergedChannels);
+        connect(build_button_, &QPushButton::clicked, this,[this]{buildProject();});
+        connect(build_process_, &QProcess::readyReadStandardOutput, this,[this] {
+            const QByteArray bytes=build_process_->readAllStandardOutput();
+            // Bound the amount retained in the UI from any one process event.
+            append(activity_,QString::fromUtf8(bytes.right(64*1024)));
+        });
+        connect(build_process_, &QProcess::finished, this,[this](int code,QProcess::ExitStatus status) {
+            const bool success=status==QProcess::NormalExit && code==0;
+            finishBuild(success,QStringLiteral(" (%1)").arg(code));
+        });
+        connect(build_process_, &QProcess::errorOccurred, this,[this](QProcess::ProcessError error) {
+            if(error==QProcess::FailedToStart)
+                finishBuild(false,": " + build_process_->errorString());
+        });
         connect(tree_, &QTreeView::doubleClicked, this, [this](const QModelIndex& i) { openFile(i); });
         connect(editor_->document(), &QTextDocument::modificationChanged, this, [this] { controls(); });
         connect(attach, &QPushButton::clicked, this, [this] { attachSelection(); });
@@ -454,6 +519,10 @@ class MidnightWindow final : public QMainWindow {
     }
 protected:
     void closeEvent(QCloseEvent* e) override {
+        if (building_) {
+            statusBar()->showMessage("Wait for the current build before closing CatAI.",5000);
+            e->ignore(); return;
+        }
         if (busy_) {
             close_pending_ = true; cancel_.store(true);
             state_->setText("Cancelling before close…"); e->ignore(); return;
