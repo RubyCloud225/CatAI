@@ -35,6 +35,12 @@ directory is required. A distributable .app bundle is not yet provided.
   central prompt; sending opens the conversation, and Open project reveals
   the coding workspace without losing the chat. Chat/Workspace toggles
   between views; Settings contains inference controls and model refresh.
+  The landing halo spans Nebula and the illuminated composer.
+- Conversation turns display separate user and assistant cards. Model
+  reasoning is independently collapsible (collapsed by default); assistant
+  Markdown is formatted, with fenced code blocks and a Copy button for each.
+  Generated Markdown cannot load external images/files or open links
+  automatically. Source code is text only and never executed by the renderer.
 - The model picker queries local Ollama tags at startup and prefers
   qwen2.5-coder:7b when installed. Models use Ollama's own model templates.
   DeepSeek-R1 14B additionally has a native GGUF entry when the llama.cpp
