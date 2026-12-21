@@ -12,6 +12,7 @@
 #include <QStyleHints>
 #include <QByteArray>
 #include <QKeySequence>
+#include <QKeyEvent>
 #include <QWidget>
 #include <QColor>
 #include <QPen>
@@ -37,6 +38,9 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QProcess>
+#include <QProcessEnvironment>
+#include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QStandardPaths>
 #include <QRadialGradient>
 #include <QSaveFile>
@@ -79,8 +83,14 @@ QString qtext(std::string_view s) {
 
 QString theme() {
     return QStringLiteral(R"QSS(
-QWidget { background: #181620; color: #e8e2ef; font-size: 13px; }
-QMainWindow, QSplitter { background: #181620; }
+QWidget { background: #171220; color: #e8e2ef; font-size: 13px; }
+QMainWindow, QSplitter { background: #171220; }
+QWidget#agentSurface { background: #171220; }
+QFrame#composerShell { background: #272035; border: 1px solid #ad8fdb; border-radius: 18px; }
+QPlainTextEdit#prompt { background: #272035; border: none; font-size: 18px; padding: 8px; }
+QPlainTextEdit#conversation { background: #171220; border: none; font-size: 15px; padding: 12px; }
+QLabel#localStatus { color: #96d7a2; background: transparent; }
+QPushButton#primary { border-radius: 16px; padding: 9px 18px; }
 QFrame#panel { background: #24212e; border: 1px solid #353043; border-radius: 10px; }
 QLabel#brand { color: #e9dbff; font-size: 23px; font-weight: 700; }
 QLabel#section { color: #a79bb9; font-size: 11px; font-weight: 600; }
@@ -109,6 +119,18 @@ QCheckBox { color: #ada2bb; }
 
 class MidnightWindow final : public QMainWindow {
     SessionState session_;
+    Profile base_profile_{};
+    std::string model_tag_;
+    bool fixed_model_=false, model_ready_=false, discovering_=false, has_chat_=false, workspace_open_=false;
+    int selected_index_=-1;
+    QProcess* discovery_=nullptr;
+    QComboBox* models_=nullptr;
+    QSplitter* panes_=nullptr;
+    QWidget *explorer_panel_=nullptr, *workspace_panel_=nullptr, *agent_column_=nullptr, *settings_panel_=nullptr;
+    QVBoxLayout* agent_shell_=nullptr;
+    QPushButton *workspace_toggle_=nullptr, *refresh_models_=nullptr;
+    QLabel* local_status_=nullptr;
+
     std::unique_ptr<InferenceBackend> backend_;
     ThermalMonitor monitor_{native_thermal_state};
     std::thread worker_;
@@ -149,10 +171,12 @@ class MidnightWindow final : public QMainWindow {
     }
     void log(const QString& text) { activity_->appendPlainText(text); }
     void controls() {
-        send_->setEnabled(backend_ && !busy_ && !building_);
-        build_button_->setEnabled(!root_.isEmpty() && !busy_ && !building_);
-        stop_->setEnabled(busy_);
-        new_chat_->setEnabled(!busy_);
+        send_->setEnabled(backend_ && model_ready_ && !busy_ && !building_ && !discovering_);
+        models_->setEnabled(!fixed_model_ && !busy_ && !building_ && !discovering_ && models_->count()>0);
+        refresh_models_->setEnabled(!fixed_model_ && backend_ && !busy_ && !building_ && !discovering_);
+        build_button_->setEnabled(!root_.isEmpty() && !busy_ && !building_ && !discovering_);
+        stop_->setEnabled(busy_); stop_->setVisible(busy_);
+        new_chat_->setEnabled(!busy_ && !building_);
         comfort_->setEnabled(session_.direct && backend_ && !busy_);
         reasoning_->setEnabled(session_.direct && backend_ && !busy_);
         show_thinking_->setEnabled(!busy_);
@@ -169,13 +193,18 @@ class MidnightWindow final : public QMainWindow {
                 break;
         }
     }
-    void event(SessionEventKind kind, bool thinking, SessionPhase phase, int status, const std::string& data) {
+    void event(SessionEventKind kind, bool thinking, SessionPhase phase, int status, bool error, const std::string& data) {
         if (kind == SessionEventKind::Phase) { setPhase(phase, status); return; }
-        if (kind == SessionEventKind::Diagnostic) { log(qtext(data)); return; }
+        if (kind == SessionEventKind::Diagnostic) {
+            log(qtext(data));
+            if(error) append(chat_,"\n"+qtext(data)+"\n");
+            return;
+        }
         if (kind == SessionEventKind::ModelFinished) { append(chat_, "\n"); return; }
         if (thinking && !display_thinking_) return;
         if (!received_chunk_ || last_thinking_ != thinking) {
-            append(chat_, thinking ? "\nReasoning (model-generated)\n" : "\nCatAI · unverified answer\n");
+            append(chat_, thinking ? "\nReasoning (model-generated)\n" :
+                "\nCatAI · " + models_->currentText() + " · unverified answer\n");
             received_chunk_ = true;
             last_thinking_ = thinking;
         }
@@ -187,7 +216,7 @@ class MidnightWindow final : public QMainWindow {
         }
     }
     void send() {
-        if (!backend_ || busy_ || building_) return;
+        if (!backend_ || !model_ready_ || busy_ || building_ || discovering_) return;
         const QString text = composer_->toPlainText();
         const QByteArray bytes = text.toUtf8();
         if (text.trimmed().isEmpty()) return;
@@ -197,6 +226,8 @@ class MidnightWindow final : public QMainWindow {
         }
         if (worker_.joinable()) worker_.join();
         composer_->clear();
+        has_chat_=true;
+        refreshLayout();
         append(chat_, "\nYou\n" + text + "\n");
         received_chunk_ = false;
         last_thinking_ = false;
@@ -217,17 +248,19 @@ class MidnightWindow final : public QMainWindow {
                     const auto kind = e.kind;
                     const auto phase = e.phase;
                     const int status = e.status;
-                    const bool thinking = e.thinking;
+                    const bool thinking = e.thinking, error=e.error_output;
                     const std::string data(e.text);
-                    QMetaObject::invokeMethod(this, [this, kind, phase, status, thinking, data] {
-                        event(kind, thinking, phase, status, data);
+                    QMetaObject::invokeMethod(this, [this, kind, phase, status, thinking, error, data] {
+                        event(kind, thinking, phase, status, error, data);
                     }, Qt::QueuedConnection);
                 };
                 int rc = 1;
                 try { rc = run_inference(session_, *backend_, monitor_, prompt, hooks); }
                 catch (const std::exception& e) {
                     const std::string message(e.what());
-                    QMetaObject::invokeMethod(this, [this, message] { log(qtext(message)); }, Qt::QueuedConnection);
+                    QMetaObject::invokeMethod(this, [this, message] {
+                        log(qtext(message)); append(chat_,"\n"+qtext(message)+"\n");
+                    }, Qt::QueuedConnection);
                 }
                 QMetaObject::invokeMethod(this, [this, rc] {
                     if (worker_.joinable()) worker_.join();
@@ -292,6 +325,8 @@ class MidnightWindow final : public QMainWindow {
         tree_->setRootIndex(files_->setRootPath(root_));
         tree_->setEnabled(true);
         log("Operator opened project: " + root_);
+        workspace_open_=true;
+        refreshLayout();
         controls();
     }
     void openFile(const QModelIndex& index) {
@@ -343,7 +378,7 @@ class MidnightWindow final : public QMainWindow {
         controls();
     }
     void buildProject() {
-        if (busy_ || building_ || root_.isEmpty()) return;
+        if (busy_ || building_ || discovering_ || root_.isEmpty()) return;
         const QString dir=QFileInfo(QDir(root_).filePath("build")).canonicalFilePath();
         if (dir.isEmpty() || !withinRoot(dir) ||
             !QFileInfo(QDir(dir).filePath("CMakeCache.txt")).isFile()) {
@@ -370,6 +405,140 @@ class MidnightWindow final : public QMainWindow {
         build_process_->setWorkingDirectory(root_);
         build_process_->start(cmake,QStringList{"--build",dir,"--parallel","2"});
     }
+    void refreshLayout() {
+        const bool home=!workspace_open_ && !has_chat_;
+        model_label_->setVisible(workspace_open_);
+        explorer_panel_->setVisible(workspace_open_);
+        workspace_panel_->setVisible(workspace_open_);
+        save_->setVisible(workspace_open_);
+        build_button_->setVisible(workspace_open_);
+        workspace_toggle_->setVisible(!root_.isEmpty());
+        workspace_toggle_->setText(workspace_open_?"Chat":"Workspace");
+        new_chat_->setVisible(has_chat_);
+        chat_->setVisible(has_chat_ || workspace_open_);
+        agent_column_->setMinimumWidth(workspace_open_?0:660);
+        agent_column_->setMaximumWidth(workspace_open_?QWIDGETSIZE_MAX:820);
+        agent_shell_->setStretch(0,home?1:0);
+        agent_shell_->setStretch(1,home?0:1);
+        agent_shell_->setStretch(2,home?1:0);
+        cat_->setLandingMode(home,!workspace_open_);
+        if(workspace_open_) panes_->setSizes({220,690,410});
+        if(home) composer_->setFocus();
+    }
+    void updateModelLabels() {
+        local_status_->setText(model_ready_ ? (session_.direct?"● Local · native":"● Local · Ollama") :
+            (backend_?"No local model selected":"Preview"));
+        model_label_->setText(model_ready_?models_->currentText():QStringLiteral("Local AI"));
+        model_label_->setVisible(workspace_open_);
+    }
+    void chooseModel(int index) {
+        if(fixed_model_ || busy_ || building_ || discovering_ || index<0 || index==selected_index_) return;
+        const QString tag=models_->itemData(index).toString();
+        if(tag.isEmpty()) return;
+        const bool native=models_->itemData(index,Qt::UserRole+1).toBool();
+        std::unique_ptr<InferenceBackend> next;
+        if(native) {
+#ifdef CATAI_LLAMA
+            // Only the explicitly supported DeepSeek R1 14B native option is
+            // offered. Other model families use Ollama's own chat template.
+            QProcess resolve;
+            auto env=QProcessEnvironment::systemEnvironment();
+            env.insert("OLLAMA_HOST","127.0.0.1:11434");
+            resolve.setProcessEnvironment(env);
+            resolve.start("ollama",QStringList{"show","--modelfile",tag});
+            QString path;
+            if(resolve.waitForStarted(500) && resolve.waitForFinished(3500) &&
+                resolve.exitStatus()==QProcess::NormalExit && resolve.exitCode()==0) {
+                const auto lines=QString::fromUtf8(resolve.readAllStandardOutput()).split('\n');
+                for(const auto& line:lines) if(line.startsWith("FROM ")) {
+                    path=line.mid(5).trimmed();
+                    if(path.startsWith('"') && path.endsWith('"')) path=path.mid(1,path.size()-2);
+                    break;
+                }
+            }
+            if(resolve.state()!=QProcess::NotRunning) { resolve.kill(); resolve.waitForFinished(500); }
+            const QFileInfo file(path);
+            if(!file.isAbsolute() || !file.isFile() || !file.isReadable()) {
+                QMessageBox::warning(this,"Local model","Could not resolve the native DeepSeek GGUF. Choose its Ollama entry instead.");
+                const QSignalBlocker block(models_); models_->setCurrentIndex(selected_index_); return;
+            }
+            next=std::make_unique<LlamaBackend>(file.absoluteFilePath().toStdString(),session_.rate);
+#else
+            return;
+#endif
+        } else next=std::make_unique<OllamaClient>();
+        // The previous request worker is joined before replacing the backend.
+        if(worker_.joinable()) worker_.join();
+        backend_=std::move(next);
+        model_tag_=tag.toStdString();
+        session_.profile=base_profile_;
+        session_.profile.model=model_tag_;
+        session_.direct=native;
+        session_.adaptive_reasoning=false;
+        session_.comfort_mode="backend-managed"; session_.reasoning_mode="backend-managed";
+        if(native) {
+            session_.profile.batch=16; session_.profile.cooldown_seconds=10;
+            if(const auto* c=find_comfort(comfort_->currentText().toStdString())) {
+                apply_comfort(session_.profile,*c); session_.rate=c->rate;
+                backend_->set_rate(c->rate); session_.comfort_mode=c->name;
+            }
+            if(const auto* r=find_reasoning(reasoning_->currentText().toStdString())) {
+                apply_reasoning(session_.profile,*r); session_.reasoning_mode=r->name;
+            }
+        }
+        selected_index_=index; model_ready_=true;
+        state_->setText("Ready");
+        updateModelLabels(); controls();
+        log("Selected local model: "+models_->currentText());
+    }
+    void discoverModels() {
+        if(!backend_ || fixed_model_ || discovering_ || busy_ || building_) return;
+        discovering_=true; state_->setText("Finding local models…"); controls();
+        discovery_->start("curl",QStringList{"--noproxy","*","--silent","--show-error","--fail","--connect-timeout","2","--max-time","5","http://127.0.0.1:11434/api/tags"});
+    }
+    void discoveryDone(bool success) {
+        if(!discovering_) return;
+        discovering_=false;
+        std::vector<std::string> tags;
+        if(success) try { tags=OllamaClient::parse_models(discovery_->readAllStandardOutput().toStdString()); }
+        catch(const std::exception& e) { log(qtext(e.what())); success=false; }
+        if(!success || tags.empty()) {
+            if(success) {
+                const QSignalBlocker block(models_);
+                models_->clear(); model_ready_=false; selected_index_=-1;
+            }
+            state_->setText(success?"No installed models · refresh":"Ollama unavailable · refresh");
+            controls(); updateModelLabels(); return;
+        }
+        const QString previous=models_->currentText();
+        int target=-1, qwen=-1;
+        {
+            const QSignalBlocker block(models_);
+            models_->clear();
+            for(const auto& name:tags) {
+                const QString tag=qtext(name);
+                models_->addItem(tag,tag);
+                if(tag.startsWith("qwen",Qt::CaseInsensitive) &&
+                    (qwen<0 || tag=="qwen2.5-coder:7b")) qwen=models_->count()-1;
+#ifdef CATAI_LLAMA
+                if(tag=="deepseek-r1:14b") {
+                    models_->addItem(tag+" · native",tag);
+                    models_->setItemData(models_->count()-1,true,Qt::UserRole+1);
+                }
+#endif
+            }
+            target=models_->findText(previous);
+            if(target<0) target=qwen>=0?qwen:0;
+            models_->setCurrentIndex(target);
+        }
+        if(model_ready_ && models_->currentText()==previous) {
+            selected_index_=target;
+            state_->setText("Ready"); updateModelLabels(); controls(); return;
+        }
+        selected_index_=-1; model_ready_=false;
+        chooseModel(target);
+        controls();
+    }
     void buildUi() {
         auto* central = new QWidget;
         auto* outer = new QVBoxLayout(central);
@@ -377,18 +546,19 @@ class MidnightWindow final : public QMainWindow {
         outer->setSpacing(12);
         auto* top = new QHBoxLayout;
         auto* brand = new QLabel("CatAI"); brand->setObjectName("brand"); top->addWidget(brand);
-        auto* subtitle = new QLabel(" / Midnight"); subtitle->setObjectName("muted"); top->addWidget(subtitle);
         top->addStretch();
         model_label_ = new QLabel(backend_ ? (session_.direct ? "Local GGUF · llama.cpp" : "Local Ollama") : "Preview · no model");
         model_label_->setObjectName("muted"); top->addWidget(model_label_);
+        new_chat_=button("New chat",top);
+        workspace_toggle_=button("Workspace",top);
         auto* open = button("Open project…", top);
         save_ = button("Save", top);
         build_button_ = button("Build", top);
         outer->addLayout(top);
 
-        auto* layout = new QSplitter(Qt::Horizontal);
+        auto* layout = new QSplitter(Qt::Horizontal); panes_=layout;
         QVBoxLayout *explorer_layout, *workspace_layout, *assistant_layout;
-        auto* explorer = panel(explorer_layout);
+        auto* explorer = panel(explorer_layout); explorer_panel_=explorer;
         explorer_layout->addWidget(section("EXPLORER"));
         project_label_ = new QLabel("No project selected"); project_label_->setWordWrap(true);
         explorer_layout->addWidget(project_label_);
@@ -403,7 +573,7 @@ class MidnightWindow final : public QMainWindow {
         privacy->setObjectName("muted"); privacy->setWordWrap(true); explorer_layout->addWidget(privacy);
         layout->addWidget(explorer);
 
-        auto* workspace = panel(workspace_layout);
+        auto* workspace = panel(workspace_layout); workspace_panel_=workspace;
         auto* edithead = new QHBoxLayout;
         file_label_ = new QLabel("No file open"); file_label_->setObjectName("section");
         edithead->addWidget(file_label_, 1);
@@ -427,47 +597,78 @@ class MidnightWindow final : public QMainWindow {
         center->setSizes({470, 150}); workspace_layout->addWidget(center, 1);
         layout->addWidget(workspace);
 
-        auto* assistant = panel(assistant_layout);
-        auto* mast = new QHBoxLayout;
-        auto* title = new QLabel("Nebula"); title->setStyleSheet("font-weight: 700; font-size: 15px;");
-        title->setWordWrap(true); mast->addWidget(title, 1);
-        state_ = new QLabel(backend_ ? "Ready" : "Preview mode"); state_->setObjectName("state");
-        mast->addWidget(state_); assistant_layout->addLayout(mast);
-        cat_ = new CatBadge; assistant_layout->addWidget(cat_);
-        auto* tools = new QHBoxLayout;
-        new_chat_ = button("New chat", tools);
-        show_thinking_ = new QCheckBox("Reasoning"); show_thinking_->setChecked(true);
-        tools->addWidget(show_thinking_); tools->addStretch(); assistant_layout->addLayout(tools);
-        chat_ = new QPlainTextEdit; chat_->setReadOnly(true);
-        chat_->document()->setMaximumBlockCount(5000);
-        chat_->setPlainText("Hello! Ask me to explain code, debug a problem or review an explicitly selected snippet.");
-        assistant_layout->addWidget(chat_, 1);
+        auto* assistant = new QWidget; assistant->setObjectName("agentSurface");
+        agent_shell_=new QVBoxLayout(assistant);
+        agent_shell_->setContentsMargins(8,4,8,4); agent_shell_->setSpacing(0);
+        agent_shell_->addStretch(1);
+        agent_column_=new QWidget; agent_column_->setObjectName("agentSurface");
+        agent_column_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        assistant_layout=new QVBoxLayout(agent_column_);
+        assistant_layout->setContentsMargins(0,0,0,0); assistant_layout->setSpacing(0);
+        agent_shell_->addWidget(agent_column_,0,Qt::AlignHCenter);
+        agent_shell_->addStretch(1);
 
-        auto* settings = new QHBoxLayout;
+        chat_ = new QPlainTextEdit; chat_->setObjectName("conversation"); chat_->setReadOnly(true);
+        chat_->document()->setMaximumBlockCount(5000);
+        assistant_layout->addWidget(chat_,1);
+        cat_ = new CatBadge; assistant_layout->addWidget(cat_);
+        auto* shell=new QFrame; shell->setObjectName("composerShell");
+        auto* compose_layout=new QVBoxLayout(shell); compose_layout->setContentsMargins(12,10,12,10);
+        composer_ = new QPlainTextEdit;
+        composer_->setObjectName("prompt"); composer_->setPlaceholderText("What shall we build today?");
+        composer_->installEventFilter(this);
+        composer_->setFixedHeight(100); compose_layout->addWidget(composer_);
+        auto* actions = new QHBoxLayout;
+        models_=new QComboBox; models_->setMinimumContentsLength(14);
+        models_->setPlaceholderText("Choose local model");
+        models_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        actions->addWidget(models_,1);
+        local_status_=new QLabel("Local"); local_status_->setObjectName("localStatus"); actions->addWidget(local_status_);
+        auto* settings_button=button("Settings",actions);
+        settings_button->setCheckable(true);
+        stop_ = button("Stop", actions);
+        send_ = button("Send", actions); send_->setObjectName("primary");
+        compose_layout->addLayout(actions);
+        settings_panel_=new QWidget;
+        auto* settings=new QVBoxLayout(settings_panel_); settings->setContentsMargins(0,4,0,0);
+        auto* knobs=new QHBoxLayout;
         comfort_ = new QComboBox; comfort_->addItems({"cool", "balanced", "performance"}); comfort_->setCurrentText("balanced");
         reasoning_ = new QComboBox; reasoning_->addItems({"direct", "balanced", "deep", "research"}); reasoning_->setCurrentText("balanced");
-        settings->addWidget(section("Comfort")); settings->addWidget(comfort_);
-        settings->addWidget(section("Reasoning")); settings->addWidget(reasoning_); assistant_layout->addLayout(settings);
-        composer_ = new QPlainTextEdit; composer_->setPlaceholderText("Ask CatAI…");
-        composer_->setFixedHeight(100); assistant_layout->addWidget(composer_);
+        knobs->addWidget(section("Comfort")); knobs->addWidget(comfort_);
+        knobs->addWidget(section("Reasoning")); knobs->addWidget(reasoning_);
+        settings->addLayout(knobs);
+        auto* more=new QHBoxLayout;
+        show_thinking_=new QCheckBox("Show reasoning"); show_thinking_->setChecked(true);
+        more->addWidget(show_thinking_);
+        refresh_models_=button("Refresh models",more); more->addStretch();
+        settings->addLayout(more);
+        compose_layout->addWidget(settings_panel_); settings_panel_->hide();
+        connect(settings_button,&QPushButton::toggled,settings_panel_,&QWidget::setVisible);
+        assistant_layout->addWidget(shell);
+        state_ = new QLabel(backend_ ? "Ready" : "Preview mode"); state_->setObjectName("state");
+        state_->setWordWrap(true); assistant_layout->addWidget(state_);
         connect(composer_, &QPlainTextEdit::textChanged, cat_, &CatBadge::notifyActivity);
         connect(editor_, &QPlainTextEdit::textChanged, cat_, &CatBadge::notifyActivity);
-        auto* actions = new QHBoxLayout;
-        stop_ = button("Stop", actions);
-        actions->addStretch();
-        send_ = button("Send", actions); send_->setObjectName("primary");
-        assistant_layout->addLayout(actions);
-        auto* unverified = new QLabel("Model output is unverified. No automatic execution or file writes.");
-        unverified->setObjectName("muted"); unverified->setWordWrap(true);
-        assistant_layout->addWidget(unverified);
         layout->addWidget(assistant);
         layout->setStretchFactor(0, 0); layout->setStretchFactor(1, 2); layout->setStretchFactor(2, 1);
         layout->setSizes({220, 690, 410});
         outer->addWidget(layout, 1);
         setCentralWidget(central);
-        statusBar()->showMessage("Midnight · alpha | Local inference | Operator-controlled workspace");
+        statusBar()->hide();
         setWindowTitle("CatAI — Midnight");
         resize(1320, 810); setMinimumSize(1000, 660);
+        discovery_=new QProcess(this);
+        connect(discovery_,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
+            discoveryDone(code==0 && status==QProcess::NormalExit);
+        });
+        connect(discovery_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
+            if(error==QProcess::FailedToStart) discoveryDone(false);
+        });
+        connect(models_,&QComboBox::currentIndexChanged,this,[this](int i){chooseModel(i);});
+        connect(refresh_models_,&QPushButton::clicked,this,[this]{discoverModels();});
+        connect(workspace_toggle_,&QPushButton::clicked,this,[this]{
+            workspace_open_=!workspace_open_; refreshLayout();
+        });
         connect(open, &QPushButton::clicked, this, [this] { openProject(); });
         connect(save_, &QPushButton::clicked, this, [this] { saveFile(); });
         build_process_=new QProcess(this);
@@ -492,8 +693,9 @@ class MidnightWindow final : public QMainWindow {
         connect(send_, &QPushButton::clicked, this, [this] { send(); });
         connect(stop_, &QPushButton::clicked, this, [this] { cancel_.store(true); state_->setText("Cancellation requested…"); stop_->setEnabled(false); });
         connect(new_chat_, &QPushButton::clicked, this, [this] {
-            if (busy_) return;
-            session_.memory.clear(); chat_->clear(); chat_->setPlainText("New conversation. What shall we build?");
+            if (busy_ || building_) return;
+            session_.memory.clear(); chat_->clear(); has_chat_=false;
+            workspace_open_=false; refreshLayout();
         });
         connect(comfort_, &QComboBox::currentTextChanged, this, [this](const QString& name) {
             if (!backend_ || busy_ || !session_.direct) return;
@@ -515,12 +717,23 @@ class MidnightWindow final : public QMainWindow {
         connect(shortcut, &QShortcut::activated, this, [this] { send(); });
         auto* saveShortcut = new QShortcut(QKeySequence(QKeySequence::Save), this);
         connect(saveShortcut, &QShortcut::activated, this, [this] { if (save_->isEnabled()) saveFile(); });
+        refreshLayout();
         controls();
     }
 protected:
+    bool eventFilter(QObject* object,QEvent* event) override {
+        if(object==composer_ && event->type()==QEvent::KeyPress) {
+            const auto* key=static_cast<QKeyEvent*>(event);
+            if((key->key()==Qt::Key_Return || key->key()==Qt::Key_Enter) &&
+               key->modifiers()==Qt::NoModifier && send_ && send_->isEnabled()) {
+                send(); return true;
+            }
+        }
+        return QMainWindow::eventFilter(object,event);
+    }
     void closeEvent(QCloseEvent* e) override {
         if (building_) {
-            statusBar()->showMessage("Wait for the current build before closing CatAI.",5000);
+            QMessageBox::information(this,"Build running","Wait for the current build before closing CatAI.");
             e->ignore(); return;
         }
         if (busy_) {
@@ -534,6 +747,9 @@ public:
     MidnightWindow(const cli::Options& options, std::unique_ptr<InferenceBackend> backend)
         : backend_(std::move(backend)) {
         session_.profile = *options.profile;
+        base_profile_=session_.profile;
+        fixed_model_=!options.gguf.empty() || !backend_;
+        model_ready_=!options.gguf.empty() && bool(backend_);
         session_.direct = !options.gguf.empty();
         session_.interactive = true;
         session_.rate = options.rate;
@@ -547,11 +763,22 @@ public:
         }
         buildUi();
         show_thinking_->setChecked(options.show_thinking);
-        log(backend_ ? "Native CatAI session ready. Model loads on first request." : "Preview mode: no inference backend.");
+        if(fixed_model_) {
+            const QSignalBlocker block(models_);
+            models_->addItem(backend_?QStringLiteral("Native GGUF"):QStringLiteral("Preview"));
+        }
+        updateModelLabels();
+        controls();
+        if(!fixed_model_) QTimer::singleShot(0,this,[this]{discoverModels();});
+        log(backend_ ? "CatAI session ready. Model loads on first request." : "Preview mode: no inference backend.");
         log("Thermal: " + qtext(thermal_name(monitor_.sample())));
     }
     ~MidnightWindow() override {
         cancel_.store(true);
+        if(discovery_ && discovery_->state()!=QProcess::NotRunning) {
+            discovery_->disconnect(this);
+            discovery_->kill(); discovery_->waitForFinished(500);
+        }
         if (worker_.joinable()) worker_.join();
         monitor_.stop();
     }
