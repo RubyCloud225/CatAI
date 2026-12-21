@@ -19,6 +19,9 @@
 #include <QSizePolicy>
 #include <QTextBrowser>
 #include <QTextDocument>
+#include <QTextBlock>
+#include <QTextBlockFormat>
+#include <QTextCursor>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -41,6 +44,37 @@ protected:
     QVariant loadResource(int,const QUrl&) override { return {}; }
 };
 class ProseView final : public QTextBrowser {
+    // Markdown import creates QTextBlocks, but their default paragraph
+    // spacing is too tight for a long-form conversation. Change only the
+    // block formatting; never transform the actual text or code.
+    void spaceProse(bool markdown) {
+        auto* doc=document();
+        QTextCursor edit(doc);
+        edit.beginEditBlock();
+        for(auto block=doc->begin();block.isValid();block=block.next()) {
+            QTextCursor cursor(block);
+            auto format=block.blockFormat();
+            format.setLineHeight(138,QTextBlockFormat::ProportionalHeight);
+            if(block.text().trimmed().isEmpty()) {
+                format.setTopMargin(0);
+                format.setBottomMargin(0);
+            } else if(markdown && cursor.currentTable()) {
+                format.setTopMargin(3);
+                format.setBottomMargin(3);
+            } else if(markdown && format.headingLevel()>0) {
+                format.setTopMargin(block==doc->begin()?0:18);
+                format.setBottomMargin(8);
+            } else if(markdown && block.textList()) {
+                format.setTopMargin(2);
+                format.setBottomMargin(5);
+            } else {
+                format.setTopMargin(0);
+                format.setBottomMargin(block.next().isValid()?13:0);
+            }
+            cursor.setBlockFormat(format);
+        }
+        edit.endEditBlock();
+    }
     void fit() {
         document()->setTextWidth(std::max(1,viewport()->width()));
         const int h=std::max(24,int(std::ceil(document()->size().height()))+4);
@@ -66,6 +100,7 @@ public:
     void updateText(const QString& text,bool markdown) {
         if(markdown) document()->setMarkdown(text,QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
         else setPlainText(text);
+        spaceProse(markdown);
         fit();
         QTimer::singleShot(0,this,[this]{fit();});
     }
@@ -121,7 +156,7 @@ class MarkdownPanel final : public QWidget {
 public:
     explicit MarkdownPanel(QWidget* parent=nullptr) : QWidget(parent) {
         setObjectName("markdownPanel");
-        layout_=new QVBoxLayout(this); layout_->setContentsMargins(0,0,0,0); layout_->setSpacing(8);
+        layout_=new QVBoxLayout(this); layout_->setContentsMargins(0,0,0,0); layout_->setSpacing(14);
     }
     void updateText(const QString& text) {
         const auto bytes=text.toUtf8();
