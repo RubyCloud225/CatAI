@@ -26,14 +26,17 @@ class CatBadge final : public QWidget {
     double elapsed_ = 0;
     cat3d::Pose pose_;
     cat3d::Pose wakeFrom_;
-    bool waking_ = false;
+    enum class Action { None, Wake, Success, Failure };
+    Action action_ = Action::None;
+    double actionTime_ = 0, look_ = 0, lookTilt_ = 0;
+    double targetLook_ = 0, targetTilt_ = 0;
     QPointer<QWidget> watchedWindow_;
 
     bool canAnimate() const {
         return isVisible() && !window()->isMinimized() && phase_==SessionPhase::Idle;
     }
     void resume() {
-        if (canAnimate() && elapsed_<cat3d::sleepTime && !timer_.isActive()) {
+        if (canAnimate() && (elapsed_<cat3d::sleepTime || action_!=Action::None) && !timer_.isActive()) {
             clock_.start();
             timer_.start();
         }
@@ -41,37 +44,62 @@ class CatBadge final : public QWidget {
     void pause() { timer_.stop(); }
     void tick() {
         if (!canAnimate()) { pause(); return; }
-        elapsed_+=std::min(0.25,clock_.restart()/1000.0);
-        pose_=cat3d::idlePose(elapsed_);
-        if (waking_) {
-            const double t=cat3d::ease(elapsed_/1.1);
-            pose_.curl=wakeFrom_.curl*(1-t);
-            pose_.x=wakeFrom_.x*(1-t);
-            pose_.z=wakeFrom_.z*(1-t);
-            pose_.yaw=cat3d::idlePose(0).yaw+
-                std::remainder(wakeFrom_.yaw-cat3d::idlePose(0).yaw,2*cat3d::pi)*(1-t);
-            if(t>=1) waking_=false;
+        const double dt=std::min(0.25,clock_.restart()/1000.0);
+        if (action_!=Action::None) {
+            actionTime_+=dt;
+            pose_=action_==Action::Wake ? cat3d::wakePose(wakeFrom_,actionTime_)
+                : cat3d::buildPose(actionTime_,action_==Action::Success);
+            if (actionTime_>= (action_==Action::Wake?2.2:1.9)) {
+                action_=Action::None;
+                elapsed_=0;
+                pose_=cat3d::idlePose(0);
+            }
+        } else {
+            elapsed_=std::min(cat3d::sleepTime,elapsed_+dt);
+            pose_=cat3d::idlePose(elapsed_);
+            // Short independent eyelid and ear movements between strolls.
+            const double blink=std::fmod(elapsed_,4.7);
+            pose_.blink=cat3d::pulse((blink-4.4)/.3)*(1-pose_.curl);
+            pose_.earTwitch=.19*cat3d::pulse((std::fmod(elapsed_,6.4)-6.0)/.4);
         }
-        if (elapsed_>=cat3d::sleepTime) pause();
+        look_+=(targetLook_-look_)*std::min(1.0,dt*7);
+        lookTilt_+=(targetTilt_-lookTilt_)*std::min(1.0,dt*7);
+        if(action_==Action::None) {
+            pose_.headTurn=look_*(1-pose_.curl);
+            pose_.headTilt=lookTilt_*(1-pose_.curl);
+        }
+        if (elapsed_>=cat3d::sleepTime && action_==Action::None) pause();
         update();
     }
 public:
     explicit CatBadge(QWidget* parent=nullptr) : QWidget(parent) {
-        setFixedHeight(138);
+        setFixedHeight(150);
+        setMouseTracking(true);
         setMinimumWidth(160);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
-        setToolTip("Click to wake CatAI");
-        setAccessibleName("Animated CatAI companion");
+        setToolTip("Nebula · move the cursor to say hello, click to wake");
+        setAccessibleName("Nebula, animated CatAI companion");
         timer_.setInterval(83);
         connect(&timer_,&QTimer::timeout,this,[this]{tick();});
     }
     void notifyActivity() {
         if (phase_!=SessionPhase::Idle) return;
-        wakeFrom_=pose_;
-        waking_=true;
+        if(action_==Action::None) {
+            if(pose_.curl>.05 || std::abs(pose_.x)>.05 || std::abs(pose_.z)>.05 || pose_.stride>.05) {
+                wakeFrom_=pose_;
+                actionTime_=0;
+                action_=Action::Wake;
+            }
+            elapsed_=0;
+        }
+        resume();
+    }
+    void buildFinished(bool success) {
+        if(phase_!=SessionPhase::Idle) return;
+        action_=success?Action::Success:Action::Failure;
+        actionTime_=0;
         elapsed_=0;
-        clock_.start();
         resume();
     }
     void setPhase(SessionPhase phase) {
@@ -81,7 +109,8 @@ public:
             notifyActivity();
         } else {
             pause();
-            waking_=false;
+            action_=Action::None;
+            elapsed_=0;
             pose_=cat3d::idlePose(0);
             if (phase_==SessionPhase::Cooling) pose_.curl=1;
             update();
@@ -103,6 +132,17 @@ protected:
             if(window()->isMinimized()) pause(); else resume();
         }
         return QWidget::eventFilter(object,event);
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        const auto pos=e->position();
+        targetLook_=std::clamp((pos.x()/std::max(1,width())-.5)*1.4,-.65,.65);
+        targetTilt_=std::clamp((.5-pos.y()/std::max(1,height()))*.44,-.22,.22);
+        notifyActivity();
+        QWidget::mouseMoveEvent(e);
+    }
+    void leaveEvent(QEvent* e) override {
+        targetLook_=targetTilt_=0;
+        QWidget::leaveEvent(e);
     }
     void mousePressEvent(QMouseEvent* e) override {
         if (e->button()==Qt::LeftButton) { notifyActivity(); e->accept(); }
