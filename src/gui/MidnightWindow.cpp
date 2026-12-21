@@ -380,12 +380,11 @@ class MidnightWindow final : public QMainWindow {
 
         auto* assistant = panel(assistant_layout);
         auto* mast = new QHBoxLayout;
-        cat_ = new CatBadge; mast->addWidget(cat_);
-        auto* states = new QVBoxLayout;
-        auto* title = new QLabel("Your coding companion"); title->setStyleSheet("font-weight: 700; font-size: 16px;");
-        title->setWordWrap(true); states->addWidget(title);
+        auto* title = new QLabel("Your coding companion"); title->setStyleSheet("font-weight: 700; font-size: 15px;");
+        title->setWordWrap(true); mast->addWidget(title, 1);
         state_ = new QLabel(backend_ ? "Ready" : "Preview mode"); state_->setObjectName("state");
-        states->addWidget(state_); mast->addLayout(states, 1); assistant_layout->addLayout(mast);
+        mast->addWidget(state_); assistant_layout->addLayout(mast);
+        cat_ = new CatBadge; assistant_layout->addWidget(cat_);
         auto* tools = new QHBoxLayout;
         new_chat_ = button("New chat", tools);
         show_thinking_ = new QCheckBox("Reasoning"); show_thinking_->setChecked(true);
@@ -402,6 +401,8 @@ class MidnightWindow final : public QMainWindow {
         settings->addWidget(section("Reasoning")); settings->addWidget(reasoning_); assistant_layout->addLayout(settings);
         composer_ = new QPlainTextEdit; composer_->setPlaceholderText("Ask CatAI…");
         composer_->setFixedHeight(100); assistant_layout->addWidget(composer_);
+        connect(composer_, &QPlainTextEdit::textChanged, cat_, &CatBadge::notifyActivity);
+        connect(editor_, &QPlainTextEdit::textChanged, cat_, &CatBadge::notifyActivity);
         auto* actions = new QHBoxLayout;
         stop_ = button("Stop", actions);
         actions->addStretch();
