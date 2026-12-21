@@ -8,7 +8,11 @@ touch "$D/model space.gguf"
 
 cat > "$D/project/build/catai" <<'MOCK'
 #!/usr/bin/env bash
-[[ $# == 5 && $1 == --profile && $2 == advanced-eco && $3 == --gguf && $4 == "$TEST_MODEL" && $5 == --interactive ]] || exit 9
+if [[ "${0##*/}" == catai-desktop && "$TEST_MODE" != explicit ]]; then
+    [[ $# == 3 && $1 == --profile && $2 == advanced-eco && $3 == --interactive ]] || exit 9
+else
+    [[ $# == 5 && $1 == --profile && $2 == advanced-eco && $3 == --gguf && $4 == "$TEST_MODEL" && $5 == --interactive ]] || exit 9
+fi
 [[ $PWD == "$TEST_ROOT" ]] || exit 8
 echo "${0##*/}" >> "$TEST_EVENTS"
 if [[ "$TEST_MODE" == cold ]]; then
@@ -58,6 +62,17 @@ TEST_MODE=explicit CATAI_GGUF="$TEST_MODEL" bash "$D/project/start.sh" --gui
 : > "$TEST_EVENTS"
 TEST_MODE=warm CATAI_GGUF= bash "$D/project/start.sh"
 [[ "$(cat "$TEST_EVENTS")" == $'probe\nshow\ncatai' ]]
+
+: > "$TEST_EVENTS"
+TEST_MODE=warm CATAI_GGUF= bash "$D/project/start.sh" --gui
+[[ "$(cat "$TEST_EVENTS")" == $'probe\ncatai-desktop' ]]
+
+: > "$TEST_EVENTS"
+TEST_MODE=cold CATAI_GGUF= bash "$D/project/start.sh" --gui
+[[ "$(grep -c '^serve$' "$TEST_EVENTS")" == 1 ]]
+[[ "$(grep -c '^stopped$' "$TEST_EVENTS")" == 1 && ! -e "$TEST_READY" ]]
+grep -qx catai-desktop "$TEST_EVENTS"
+if grep -qx show "$TEST_EVENTS"; then exit 1; fi
 
 : > "$TEST_EVENTS"
 TEST_MODE=cold CATAI_GGUF= bash "$D/project/start.sh"
