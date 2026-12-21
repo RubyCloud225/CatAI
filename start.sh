@@ -4,8 +4,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$ROOT/build/catai"
+GUI=false
 if [[ $# -eq 1 && $1 == --gui ]]; then
     APP="$ROOT/build/catai-desktop"
+    GUI=true
 elif [[ $# -ne 0 ]]; then
     echo 'Usage: bash start.sh [--gui] (optional CATAI_GGUF=/absolute/model/path)' >&2
     exit 2
@@ -63,6 +65,16 @@ if [[ -z "$MODEL" ]]; then
         fi
     else
         echo 'Local Ollama server already running.'
+    fi
+
+    # The GUI discovers installed models itself; avoid requiring DeepSeek.
+    if [[ "$GUI" == true ]]; then
+        cd "$ROOT"
+        if [[ -z "$SERVER_PID" ]]; then
+            exec "$APP" --profile advanced-eco --interactive
+        fi
+        "$APP" --profile advanced-eco --interactive
+        exit $?
     fi
 
     MODFILE="$(ollama show --modelfile deepseek-r1:14b)" || { echo 'Cannot locate local DeepSeek-R1 14B. Check Ollama or set CATAI_GGUF.' >&2; exit 1; }
