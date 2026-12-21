@@ -31,6 +31,7 @@ class CatBadge final : public QWidget {
     double actionTime_ = 0, look_ = 0, lookTilt_ = 0;
     double targetLook_ = 0, targetTilt_ = 0;
     QPointer<QWidget> watchedWindow_;
+    bool landing_=false, bare_=false;
 
     bool canAnimate() const {
         return isVisible() && !window()->isMinimized() && phase_==SessionPhase::Idle;
@@ -83,10 +84,15 @@ public:
         timer_.setInterval(83);
         connect(&timer_,&QTimer::timeout,this,[this]{tick();});
     }
+    void setLandingMode(bool landing,bool bare) {
+        landing_=landing; bare_=bare;
+        setFixedHeight(landing?220:(bare?115:150));
+        update();
+    }
     void notifyActivity() {
         if (phase_!=SessionPhase::Idle) return;
         if(action_==Action::None) {
-            if(pose_.curl>.05 || std::abs(pose_.x)>.05 || std::abs(pose_.z)>.05 || pose_.stride>.05) {
+            if(pose_.curl>.05 || (!landing_ && (std::abs(pose_.x)>.05 || std::abs(pose_.z)>.05 || pose_.stride>.05))) {
                 wakeFrom_=pose_;
                 actionTime_=0;
                 action_=Action::Wake;
@@ -156,13 +162,26 @@ protected:
         QRadialGradient glow(area.center(),area.width()*.63);
         glow.setColorAt(0,QColor("#30253f"));
         glow.setColorAt(1,QColor("#1e192c"));
-        p.setPen(QColor("#3c304e"));
-        p.setBrush(glow);
-        p.drawRoundedRect(area,10,10);
+        if(!bare_) {
+            p.setPen(QColor("#3c304e"));
+            p.setBrush(glow); p.drawRoundedRect(area,10,10);
+        } else if(landing_) {
+            QRadialGradient halo(area.center(),area.height()*1.3);
+            halo.setColorAt(0,QColor(105,65,154,72)); halo.setColorAt(1,QColor(105,65,154,0));
+            p.setPen(Qt::NoPen); p.setBrush(halo); p.drawRect(area);
+        }
 
         const double sampling=std::min({2.0,440.0/std::max(1,width()),236.0/std::max(1,height())});
         const int w=std::max(1,int(width()*sampling)), h=std::max(1,int(height()*sampling));
-        auto frame=cat3d::render(w,h,pose_);
+        auto shown=pose_;
+        if(landing_) {
+            shown.x=shown.z=shown.stride=0;
+            shown.yaw=-1.0;
+            shown.perch=true;
+            if(action_==Action::None && shown.stretch<.05)
+                shown.sit=1;
+        }
+        auto frame=cat3d::render(w,h,shown);
         const double scale=std::min(h/2.38,w/5.0);
         const cat3d::Vec view=cat3d::unit({3.2,2.55,5.0});
         const cat3d::Vec right=cat3d::unit(cat3d::cross({0,1,0},view));
@@ -174,12 +193,14 @@ protected:
         QRadialGradient shadow(QPointF(0,0),1);
         shadow.setColorAt(0,QColor(10,7,18,155));
         shadow.setColorAt(1,QColor(10,7,18,0));
+        if(!bare_) {
         p.save();
         p.translate(sx,sy);
         p.scale(radius*.95,radius*.27);
         p.setPen(Qt::NoPen); p.setBrush(shadow);
         p.drawEllipse(QRectF(-1,-1,2,2));
         p.restore();
+        }
         const QImage image(reinterpret_cast<const uchar*>(frame.pixels.data()),w,h,w*4,QImage::Format_ARGB32);
         p.drawImage(rect(),image);
     }
