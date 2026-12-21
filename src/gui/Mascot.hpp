@@ -74,6 +74,7 @@ class CatBadge final : public QWidget {
     }
 public:
     explicit CatBadge(QWidget* parent=nullptr) : QWidget(parent) {
+        setObjectName("nebulaView");
         setFixedHeight(150);
         setMouseTracking(true);
         setMinimumWidth(160);
@@ -165,10 +166,6 @@ protected:
         if(!bare_) {
             p.setPen(QColor("#3c304e"));
             p.setBrush(glow); p.drawRoundedRect(area,10,10);
-        } else if(landing_) {
-            QRadialGradient halo(area.center(),area.height()*1.3);
-            halo.setColorAt(0,QColor(105,65,154,72)); halo.setColorAt(1,QColor(105,65,154,0));
-            p.setPen(Qt::NoPen); p.setBrush(halo); p.drawRect(area);
         }
 
         const double sampling=std::min({2.0,440.0/std::max(1,width()),236.0/std::max(1,height())});
