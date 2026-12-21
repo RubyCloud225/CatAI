@@ -33,8 +33,11 @@ The existing terminal remains available through bash start.sh.
 - Select editor text and add the selection to the prompt explicitly.
 - Send prompts, display model reasoning/answer streams and cancel a request.
 - Choose comfort and reasoning controls; inspect inference/thermal activity.
-- The original painted cat reacts to request phases. It is a temporary
-  visual placeholder for an independently implemented 3D renderer.
+- The original procedural 3D cat walks in its Midnight habitat and curls up
+  after 25 seconds without editing or prompt activity. Click it to wake it.
+- Its dependency-free C++ mesh renderer uses depth-buffered triangles and
+  lighting. Idle animation pauses when hidden, while inference is active,
+  during cooling (sleeping pose), and once the cat is asleep.
 
 The desktop uses the same native resource policy. It serialises inference,
 does not provide model-directed file access, and does not expose arbitrary
