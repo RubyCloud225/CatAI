@@ -27,7 +27,8 @@ inline double ease(double t) { t=std::clamp(t,0.0,1.0); return t*t*(3-2*t); }
 inline constexpr double pi=3.14159265358979323846;
 struct Pose {
     double x{}, z{}, yaw{-0.65}, gait{}, stride{}, curl{};
-    double stretch{}, jump{}, headTurn{}, headTilt{}, blink{}, earTwitch{}, yawn{};
+    double stretch{}, jump{}, headTurn{}, headTilt{}, blink{}, earTwitch{}, yawn{}, sit{};
+    bool perch=false;
 };
 inline constexpr double sleepTime=25.0;
 
@@ -92,7 +93,7 @@ class Renderer {
     Screen project(Vec position, Vec normal) const {
         const Vec p=rotate(position)+Vec{pose_.x,pose_.jump,pose_.z};
         return {image_.width*0.5+scale_*dot(p,right_),
-                image_.height*0.81-scale_*dot(p,up_),dot(p,view_),
+                image_.height*(pose_.perch?.87:.81)-scale_*dot(p,up_),dot(p,view_),
                 0.53+0.43*std::max(0.0,dot(rotate(normal),light_))+
                 0.13*std::pow(std::max(0.0,1.0-dot(rotate(normal),view_)),3)};
     }
@@ -215,22 +216,22 @@ public:
     Image draw() {
         const Color fur{147,151,192}, muzzle{177,178,209}, pink{148,112,149},
                     dark{34,31,54}, iris{156,205,119}, paw{151,154,194}, glint{248,248,255};
-        const double c=pose_.curl, k=pose_.stride, st=pose_.stretch;
+        const double c=pose_.curl, k=pose_.stride, st=pose_.stretch, sit=pose_.sit*(1-c);
         const double bob=.025*k*std::sin(2*pose_.gait);
         const double breath=.014*(1-c)*std::sin(pose_.gait*.35);
-        const Vec body=mix({-.19-.08*st,.77+bob-.12*st,0},{-.24,.38,0},c);
-        const Vec head=mix({.48+.32*st,1.12+bob-.42*st,0},{.36,.40,.26},c);
+        const Vec body=mix(mix({-.19-.08*st,.77+bob-.12*st,0},{-.25,.66,0},sit),{-.24,.38,0},c);
+        const Vec head=mix(mix({.48+.32*st,1.12+bob-.42*st,0},{.18,1.35,0},sit),{.36,.40,.26},c);
         // A long rounded torso and integrated neck.
-        ellipsoid(body,{.83+.13*st-.16*c,.36+breath,.34+.09*c},fur,{1,0,0},20,30);
+        ellipsoid(body,{.83+.13*st-.16*c-.15*sit,.36+breath,.34+.09*c},fur,{1,1.6*sit,0},20,30);
         // Neck blends well inside the torso and head rather than forming a collar.
-        ellipsoid(mix({.35+.12*st,.93-.24*st+bob,0},{.12,.37,.08},c),
+        ellipsoid(mix(mix({.35+.12*st,.93-.24*st+bob,0},{.09,1.06,0},sit),{.12,.37,.08},c),
                   {.32,.29-.06*c,.26},fur,{.5,1,0},14,22);
         for(int front=0;front<2;++front) for(int side=-1;side<=1;side+=2) {
             const double x=front?.34:-.58;
             const double phase=pose_.gait+((front==(side>0))?0:pi);
-            const Vec hip=mix({x,.68+bob-(front?.22*st:0),side*.21},{x*.72,.27,side*.25},c);
-            const Vec foot=mix({x+.21*k*std::sin(phase)+(front?.46*st:0),
-                .085+.11*k*std::max(0.0,std::cos(phase))+.07*pose_.jump,side*.23},
+            const Vec hip=mix(mix({x,.68+bob-(front?.22*st:0),side*.21},{front?.26:-.44,front?.78:.38,side*.24},sit),{x*.72,.27,side*.25},c);
+            const Vec foot=mix(mix({x+.21*k*std::sin(phase)+(front?.46*st:0),
+                .085+.11*k*std::max(0.0,std::cos(phase))+.07*pose_.jump,side*.23},{front?.52:-.33,.09,side*.25},sit),
                 {x*.43+.15,.09,side*.27},c);
             const Vec knee=mix(hip,foot,.51)+Vec{front?-.04:.12,0,0};
             tube(std::array<Vec,4>{hip,knee,foot,foot+Vec{.08,0,0}},front?.125:.15,.085,fur);
@@ -244,7 +245,7 @@ public:
             {-.36,.14,.67},{-.02,.13,.72},{.33,.13,.66},{.61,.14,.44}}};
         std::array<Vec,7> tail{};
         for(std::size_t i=0;i<tail.size();++i) {
-            tail[i]=mix(standing[i],sleeping[i],c);
+            tail[i]=mix(mix(standing[i],sleeping[i],sit*.75),sleeping[i],c);
             tail[i].z+=.16*(1-c)*double(i)/6*std::sin(pose_.gait*.55+i*.4);
             tail[i].y+=.10*pose_.jump*double(i)/6;
         }
