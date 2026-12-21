@@ -13,6 +13,7 @@ struct Profile {
     int answer_tokens = -1;
     int interval_seconds = 45, cooling_seconds = 5;
     bool adaptive_pacing = true, detect_stagnation = true;
+    bool require_nominal_start = false; // desktop cool-mode admission
 };
 inline constexpr std::array<Profile, 7> profiles{{
     {"eco", "cat-ai-eco-coding", 2048, 1024, 2, 64, 0.3},
