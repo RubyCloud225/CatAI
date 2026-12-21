@@ -217,7 +217,7 @@ class MidnightWindow final : public QMainWindow {
                 break;
         }
     }
-    void event(SessionEventKind kind, bool thinking, SessionPhase phase, int status, bool error, const std::string& data) {
+    void handleSessionEvent(SessionEventKind kind, bool thinking, SessionPhase phase, int status, bool error, const std::string& data) {
         if (kind == SessionEventKind::Phase) { setPhase(phase, status); return; }
         if (kind == SessionEventKind::Diagnostic) {
             log(qtext(data));
@@ -267,7 +267,7 @@ class MidnightWindow final : public QMainWindow {
                     const bool thinking = e.thinking, error=e.error_output;
                     const std::string data(e.text);
                     QMetaObject::invokeMethod(this, [this, kind, phase, status, thinking, error, data] {
-                        event(kind, thinking, phase, status, error, data);
+                        handleSessionEvent(kind, thinking, phase, status, error, data);
                     }, Qt::QueuedConnection);
                 };
                 int rc = 1;
