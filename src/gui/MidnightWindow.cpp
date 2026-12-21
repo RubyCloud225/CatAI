@@ -4,6 +4,7 @@
 #include "ChatTranscript.hpp"
 #include "AgentSurface.hpp"
 #include "catai/Comfort.hpp"
+#include "catai/DesktopInferencePolicy.hpp"
 #include "catai/InferenceSession.hpp"
 #include "catai/LlamaBackend.hpp"
 #include "catai/OllamaClient.hpp"
@@ -140,6 +141,7 @@ QCheckBox { color: #ada2bb; }
 class MidnightWindow final : public QMainWindow {
     SessionState session_;
     Profile base_profile_{};
+    std::optional<NativeModelFormat> model_format_;
     std::string model_tag_;
     bool fixed_model_=false, model_ready_=false, discovering_=false, has_chat_=false, workspace_open_=false;
     int selected_index_=-1;
@@ -153,6 +155,8 @@ class MidnightWindow final : public QMainWindow {
     QGraphicsDropShadowEffect* composer_glow_=nullptr;
     QPushButton *workspace_toggle_=nullptr, *refresh_models_=nullptr;
     QLabel* local_status_=nullptr;
+    QLabel* thermal_status_=nullptr;
+    QComboBox* answer_budget_=nullptr;
 
     std::unique_ptr<InferenceBackend> backend_;
     ThermalMonitor monitor_{native_thermal_state};
@@ -201,8 +205,10 @@ class MidnightWindow final : public QMainWindow {
         build_button_->setEnabled(!root_.isEmpty() && !busy_ && !building_ && !discovering_);
         stop_->setEnabled(busy_); stop_->setVisible(busy_);
         new_chat_->setEnabled(!busy_ && !building_);
-        comfort_->setEnabled(session_.direct && backend_ && !busy_);
-        reasoning_->setEnabled(session_.direct && backend_ && !busy_);
+        const bool adjustable=backend_ && model_ready_ && !busy_ && !building_ && !discovering_;
+        comfort_->setEnabled(adjustable);
+        answer_budget_->setEnabled(adjustable);
+        reasoning_->setEnabled(adjustable && model_format_==NativeModelFormat::DeepSeekR1);
         show_thinking_->setEnabled(!busy_);
         save_->setEnabled(!current_file_.isEmpty() && editor_->document()->isModified());
     }
@@ -221,10 +227,21 @@ class MidnightWindow final : public QMainWindow {
         if (kind == SessionEventKind::Phase) { setPhase(phase, status); return; }
         if (kind == SessionEventKind::Diagnostic) {
             log(qtext(data));
-            if(error) chat_->notice(qtext(data));
+            if(error || data=="[resource] Thermal telemetry unavailable; restricted budget" ||
+               data=="[resource] Thermal state FAIR; restricted budget") chat_->notice(qtext(data));
             return;
         }
-        if (kind == SessionEventKind::ModelFinished) { chat_->finishTurn(); return; }
+        if (kind == SessionEventKind::ModelFinished) {
+            chat_->finishTurn();
+            if(!data.empty() && data!="stop") {
+                const QString reason=qtext(data);
+                const bool limited=data=="length" || data=="answer_limit" || data=="context_limit";
+                chat_->notice(limited
+                    ? "Response reached a generation limit ("+reason+"). Try a longer answer budget when thermal conditions permit, or request the remaining code with the last excerpt."
+                    : "Model ended with: "+reason);
+            }
+            return;
+        }
         if (thinking && !display_thinking_) return;
         auto& decoder = thinking ? thinking_decoder_ : answer_decoder_;
         if (decoder) {
@@ -455,16 +472,44 @@ class MidnightWindow final : public QMainWindow {
         model_label_->setText(model_ready_?models_->currentText():QStringLiteral("Local AI"));
         model_label_->setVisible(workspace_open_);
     }
+    void refreshThermal() {
+        const auto thermal=native_thermal_state();
+        thermal_status_->setText("Thermal: "+qtext(thermal_name(thermal)));
+        const QColor color=thermal==ThermalState::Nominal?QColor("#96d7a2"):
+            thermal==ThermalState::Fair?QColor("#eac986"):
+            thermal==ThermalState::Unknown?QColor("#b8a8c6"):QColor("#ed9999");
+        thermal_status_->setStyleSheet("color: "+color.name()+"; background: transparent;");
+    }
+    void applyDesktopPolicy() {
+        if(!backend_ || busy_ || building_ || discovering_) return;
+        const auto* comfort=find_comfort(comfort_->currentText().toStdString());
+        const auto* reasoning=find_reasoning(reasoning_->currentText().toStdString());
+        if(!comfort || !reasoning) return;
+        session_.profile=desktop_inference_profile(base_profile_,*comfort,
+            answer_budget_->currentData().toInt(),model_format_,*reasoning);
+        if(!model_tag_.empty()) session_.profile.model=model_tag_;
+        session_.direct=model_format_.has_value();
+        session_.rate=comfort->rate;
+        if(session_.direct) backend_->set_rate(comfort->rate);
+        session_.comfort_mode=comfort->name;
+        session_.reasoning_mode=model_format_==NativeModelFormat::DeepSeekR1?reasoning->name:"backend-managed";
+        session_.adaptive_reasoning=false;
+        log("Comfort: "+comfort_->currentText()+" · batch "+QString::number(session_.profile.batch)+
+            " · post-request rest "+QString::number(session_.profile.cooldown_seconds)+" s · token ceiling "+
+            QString::number(session_.profile.max_tokens));
+    }
     void chooseModel(int index) {
         if(fixed_model_ || busy_ || building_ || discovering_ || index<0 || index==selected_index_) return;
         const QString tag=models_->itemData(index).toString();
         if(tag.isEmpty()) return;
         const bool native=models_->itemData(index,Qt::UserRole+1).toBool();
+        const auto format=native?native_model_format(tag.toStdString()):std::optional<NativeModelFormat>{};
+        if(native && !format) return;
         std::unique_ptr<InferenceBackend> next;
         if(native) {
 #ifdef CATAI_LLAMA
-            // Only the explicitly supported DeepSeek R1 14B native option is
-            // offered. Other model families use Ollama's own chat template.
+            // Resolve known instruction-model GGUFs. Other model families
+            // retain Ollama's own chat templates and conservative controls.
             QProcess resolve;
             auto env=QProcessEnvironment::systemEnvironment();
             env.insert("OLLAMA_HOST","127.0.0.1:11434");
@@ -483,10 +528,15 @@ class MidnightWindow final : public QMainWindow {
             if(resolve.state()!=QProcess::NotRunning) { resolve.kill(); resolve.waitForFinished(500); }
             const QFileInfo file(path);
             if(!file.isAbsolute() || !file.isFile() || !file.isReadable()) {
-                QMessageBox::warning(this,"Local model","Could not resolve the native DeepSeek GGUF. Choose its Ollama entry instead.");
-                const QSignalBlocker block(models_); models_->setCurrentIndex(selected_index_); return;
+                QMessageBox::warning(this,"Local model","Could not resolve the native GGUF. Choose its Ollama entry instead.");
+                const int fallback=models_->findText(tag);
+                if(selected_index_<0 && fallback>=0) {
+                    {const QSignalBlocker block(models_); models_->setCurrentIndex(fallback);}
+                    chooseModel(fallback);
+                } else {const QSignalBlocker block(models_); models_->setCurrentIndex(selected_index_);}
+                return;
             }
-            next=std::make_unique<LlamaBackend>(file.absoluteFilePath().toStdString(),session_.rate);
+            next=std::make_unique<LlamaBackend>(file.absoluteFilePath().toStdString(),session_.rate,*format);
 #else
             return;
 #endif
@@ -495,24 +545,11 @@ class MidnightWindow final : public QMainWindow {
         if(worker_.joinable()) worker_.join();
         backend_=std::move(next);
         model_tag_=tag.toStdString();
-        session_.profile=base_profile_;
-        session_.profile.model=model_tag_;
-        session_.direct=native;
-        session_.adaptive_reasoning=false;
-        session_.comfort_mode="backend-managed"; session_.reasoning_mode="backend-managed";
-        if(native) {
-            session_.profile.batch=16; session_.profile.cooldown_seconds=10;
-            if(const auto* c=find_comfort(comfort_->currentText().toStdString())) {
-                apply_comfort(session_.profile,*c); session_.rate=c->rate;
-                backend_->set_rate(c->rate); session_.comfort_mode=c->name;
-            }
-            if(const auto* r=find_reasoning(reasoning_->currentText().toStdString())) {
-                apply_reasoning(session_.profile,*r); session_.reasoning_mode=r->name;
-            }
-        }
+        model_format_=format;
+        applyDesktopPolicy();
         selected_index_=index; model_ready_=true;
         state_->setText("Ready");
-        updateModelLabels(); controls();
+        updateModelLabels(); refreshThermal(); controls();
         log("Selected local model: "+models_->currentText());
     }
     void discoverModels() {
@@ -535,24 +572,30 @@ class MidnightWindow final : public QMainWindow {
             controls(); updateModelLabels(); return;
         }
         const QString previous=models_->currentText();
-        int target=-1, qwen=-1;
+        int target=-1, qwen=-1, native_deepseek=-1;
         {
             const QSignalBlocker block(models_);
             models_->clear();
             for(const auto& name:tags) {
                 const QString tag=qtext(name);
                 models_->addItem(tag,tag);
-                if(tag.startsWith("qwen",Qt::CaseInsensitive) &&
-                    (qwen<0 || tag=="qwen2.5-coder:7b")) qwen=models_->count()-1;
+                int preferred=models_->count()-1;
 #ifdef CATAI_LLAMA
-                if(tag=="deepseek-r1:14b") {
+                if(const auto format=native_model_format(name)) {
                     models_->addItem(tag+" · native",tag);
                     models_->setItemData(models_->count()-1,true,Qt::UserRole+1);
+                    preferred=models_->count()-1;
+                    if(*format==NativeModelFormat::DeepSeekR1 &&
+                       (native_deepseek<0 || tag=="deepseek-r1:1.5b")) native_deepseek=preferred;
                 }
 #endif
+                if(tag.startsWith("qwen",Qt::CaseInsensitive) &&
+                   (qwen<0 || tag=="qwen2.5-coder:7b" ||
+                    (models_->itemData(preferred,Qt::UserRole+1).toBool() &&
+                     !models_->itemData(qwen,Qt::UserRole+1).toBool()))) qwen=preferred;
             }
             target=models_->findText(previous);
-            if(target<0) target=qwen>=0?qwen:0;
+            if(target<0) target=qwen>=0?qwen:(native_deepseek>=0?native_deepseek:0);
             models_->setCurrentIndex(target);
         }
         if(model_ready_ && models_->currentText()==previous) {
@@ -660,11 +703,20 @@ class MidnightWindow final : public QMainWindow {
         settings_panel_=new QWidget;
         auto* settings=new QVBoxLayout(settings_panel_); settings->setContentsMargins(0,4,0,0);
         auto* knobs=new QHBoxLayout;
-        comfort_ = new QComboBox; comfort_->addItems({"cool", "balanced", "performance"}); comfort_->setCurrentText("balanced");
+        comfort_ = new QComboBox; comfort_->addItems({"cool", "balanced", "performance"}); comfort_->setCurrentText("cool");
         reasoning_ = new QComboBox; reasoning_->addItems({"direct", "balanced", "deep", "research"}); reasoning_->setCurrentText("balanced");
         knobs->addWidget(section("Comfort")); knobs->addWidget(comfort_);
         knobs->addWidget(section("Reasoning")); knobs->addWidget(reasoning_);
         settings->addLayout(knobs);
+        auto* capacity=new QHBoxLayout;
+        capacity->addWidget(section("Answer length"));
+        answer_budget_=new QComboBox;
+        answer_budget_->addItem("Standard · 2048",2048);
+        answer_budget_->addItem("Long · 4096",4096);
+        answer_budget_->addItem("Extended · 8192",8192);
+        answer_budget_->setCurrentIndex(1);
+        capacity->addWidget(answer_budget_,1);
+        settings->addLayout(capacity);
         auto* more=new QHBoxLayout;
         show_thinking_=new QCheckBox("Show reasoning"); show_thinking_->setChecked(true);
         more->addWidget(show_thinking_);
@@ -675,7 +727,12 @@ class MidnightWindow final : public QMainWindow {
         assistant_layout->addWidget(shell);
         agent_surface_->setGlowTarget(shell);
         state_ = new QLabel(backend_ ? "Ready" : "Preview mode"); state_->setObjectName("state");
-        state_->setWordWrap(true); assistant_layout->addWidget(state_);
+        state_->setWordWrap(true);
+        auto* status_row=new QHBoxLayout;
+        status_row->addWidget(state_,1);
+        thermal_status_=new QLabel; thermal_status_->setObjectName("muted");
+        status_row->addWidget(thermal_status_);
+        assistant_layout->addLayout(status_row);
         connect(composer_, &QPlainTextEdit::textChanged, cat_, &CatBadge::notifyActivity);
         connect(editor_, &QPlainTextEdit::textChanged, cat_, &CatBadge::notifyActivity);
         layout->addWidget(assistant);
@@ -726,22 +783,14 @@ class MidnightWindow final : public QMainWindow {
             session_.memory.clear(); chat_->clear(); has_chat_=false;
             workspace_open_=false; refreshLayout();
         });
-        connect(comfort_, &QComboBox::currentTextChanged, this, [this](const QString& name) {
-            if (!backend_ || busy_ || !session_.direct) return;
-            const auto value = name.toStdString();
-            if (const auto* c = find_comfort(value); c && backend_->set_rate(c->rate)) {
-                apply_comfort(session_.profile, *c); session_.rate = c->rate; session_.comfort_mode = c->name;
-                log("Comfort: " + name);
-            }
-        });
-        connect(reasoning_, &QComboBox::currentTextChanged, this, [this](const QString& name) {
-            if (!backend_ || busy_ || !session_.direct) return;
-            const auto value = name.toStdString();
-            if (const auto* m = find_reasoning(value)) {
-                apply_reasoning(session_.profile, *m); session_.reasoning_mode = m->name;
-                session_.adaptive_reasoning = false; log("Reasoning: " + name);
-            }
-        });
+        connect(comfort_,&QComboBox::currentTextChanged,this,[this]{applyDesktopPolicy();});
+        connect(reasoning_,&QComboBox::currentTextChanged,this,[this]{applyDesktopPolicy();});
+        connect(answer_budget_,&QComboBox::currentIndexChanged,this,[this]{applyDesktopPolicy();});
+        auto* thermal_timer=new QTimer(this);
+        thermal_timer->setInterval(1500);
+        connect(thermal_timer,&QTimer::timeout,this,[this]{refreshThermal();});
+        thermal_timer->start();
+        refreshThermal();
         auto* shortcut = new QShortcut(QKeySequence("Ctrl+Return"), this);
         connect(shortcut, &QShortcut::activated, this, [this] { send(); });
         auto* saveShortcut = new QShortcut(QKeySequence(QKeySequence::Save), this);
@@ -776,13 +825,14 @@ public:
     MidnightWindow(const cli::Options& options, std::unique_ptr<InferenceBackend> backend)
         : backend_(std::move(backend)) {
         session_.profile = *options.profile;
-        base_profile_=session_.profile;
         fixed_model_=!options.gguf.empty() || !backend_;
         model_ready_=!options.gguf.empty() && bool(backend_);
         session_.direct = !options.gguf.empty();
         session_.interactive = true;
         session_.rate = options.rate;
         if (options.gpu_override >= 0) session_.profile.gpu_layers = options.gpu_override;
+        base_profile_=session_.profile;
+        if(session_.direct) model_format_=NativeModelFormat::DeepSeekR1;
         if (session_.direct) {
             session_.profile.batch = 16; session_.profile.cooldown_seconds = 10;
             apply_comfort(session_.profile, *find_comfort("balanced"));
@@ -795,6 +845,12 @@ public:
         if(fixed_model_) {
             const QSignalBlocker block(models_);
             models_->addItem(backend_?QStringLiteral("Native GGUF"):QStringLiteral("Preview"));
+        }
+        if(model_ready_) {
+            applyDesktopPolicy();
+            if(options.rate_set && session_.direct) {
+                session_.rate=options.rate; backend_->set_rate(options.rate);
+            }
         }
         updateModelLabels();
         controls();
