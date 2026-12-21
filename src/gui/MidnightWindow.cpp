@@ -8,6 +8,8 @@
 #include "catai/ReasoningBudget.hpp"
 
 #include <QApplication>
+#include <QPalette>
+#include <QStyleHints>
 #include <QByteArray>
 #include <QKeySequence>
 #include <QWidget>
@@ -487,8 +489,25 @@ public:
 } // namespace
 
 int catai::desktop::run_window(const cli::Options& options, std::unique_ptr<InferenceBackend> backend) {
+    // The app is dark independently of the user's macOS appearance setting.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    qApp->styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+    QPalette palette = qApp->palette();
+    palette.setColor(QPalette::Window, QColor("#181620"));
+    palette.setColor(QPalette::WindowText, QColor("#e8e2ef"));
+    qApp->setPalette(palette);
     qApp->setStyleSheet(theme());
+
     MidnightWindow window(options, std::move(backend));
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    // Draw Midnight's background behind the native traffic lights rather
+    // than showing a separate macOS titlebar background. Keep the native
+    // controls, resizing, and the default QWidget safe-area layout.
+    window.setWindowFlag(Qt::ExpandedClientAreaHint, true);
+    window.setWindowFlag(Qt::NoTitleBarBackgroundHint, true);
+#endif
+    window.setAttribute(Qt::WA_StyledBackground, true);
     window.show();
     return QApplication::exec();
 }
