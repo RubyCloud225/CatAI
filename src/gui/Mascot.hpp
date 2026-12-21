@@ -1,73 +1,147 @@
 #pragma once
+
+#include "CatModel.hpp"
 #include "catai/InferenceSession.hpp"
-#include <QWidget>
+#include <QElapsedTimer>
+#include <QEvent>
+#include <QHideEvent>
+#include <QImage>
+#include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
+#include <QPointer>
+#include <QSizePolicy>
 #include <QRadialGradient>
-#include <QColor>
-#include <QPen>
+#include <QShowEvent>
+#include <QTimer>
+#include <QWidget>
+
 namespace catai::desktop {
-// Lightweight original mascot placeholder. It is not a 3D engine: the
-// eventual independent renderer can consume exactly the same phase events.
+
+// Owns the habitat and the animation clock; inference events remain independent
+// of rendering. No OpenGL, Qt Quick, external assets or background threads.
 class CatBadge final : public QWidget {
-    catai::SessionPhase phase_ = catai::SessionPhase::Idle;
-public:
-    explicit CatBadge(QWidget* parent = nullptr) : QWidget(parent) {
-        setFixedSize(86, 86);
+    SessionPhase phase_ = SessionPhase::Idle;
+    QTimer timer_;
+    QElapsedTimer clock_;
+    double elapsed_ = 0;
+    cat3d::Pose pose_;
+    cat3d::Pose wakeFrom_;
+    bool waking_ = false;
+    QPointer<QWidget> watchedWindow_;
+
+    bool canAnimate() const {
+        return isVisible() && !window()->isMinimized() && phase_==SessionPhase::Idle;
     }
-    void setPhase(catai::SessionPhase phase) {
-        phase_ = phase;
+    void resume() {
+        if (canAnimate() && elapsed_<cat3d::sleepTime && !timer_.isActive()) {
+            clock_.start();
+            timer_.start();
+        }
+    }
+    void pause() { timer_.stop(); }
+    void tick() {
+        if (!canAnimate()) { pause(); return; }
+        elapsed_+=std::min(0.25,clock_.restart()/1000.0);
+        pose_=cat3d::idlePose(elapsed_);
+        if (waking_) {
+            const double t=cat3d::ease(elapsed_/1.1);
+            pose_.curl=wakeFrom_.curl*(1-t);
+            pose_.x=wakeFrom_.x*(1-t);
+            pose_.z=wakeFrom_.z*(1-t);
+            pose_.yaw=cat3d::idlePose(0).yaw+
+                std::remainder(wakeFrom_.yaw-cat3d::idlePose(0).yaw,2*cat3d::pi)*(1-t);
+            if(t>=1) waking_=false;
+        }
+        if (elapsed_>=cat3d::sleepTime) pause();
         update();
     }
+public:
+    explicit CatBadge(QWidget* parent=nullptr) : QWidget(parent) {
+        setFixedHeight(138);
+        setMinimumWidth(160);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        setCursor(Qt::PointingHandCursor);
+        setToolTip("Click to wake CatAI");
+        setAccessibleName("Animated CatAI companion");
+        timer_.setInterval(83);
+        connect(&timer_,&QTimer::timeout,this,[this]{tick();});
+    }
+    void notifyActivity() {
+        if (phase_!=SessionPhase::Idle) return;
+        wakeFrom_=pose_;
+        waking_=true;
+        elapsed_=0;
+        clock_.start();
+        resume();
+    }
+    void setPhase(SessionPhase phase) {
+        if (phase==phase_) return;
+        phase_=phase;
+        if (phase_==SessionPhase::Idle) {
+            notifyActivity();
+        } else {
+            pause();
+            waking_=false;
+            pose_=cat3d::idlePose(0);
+            if (phase_==SessionPhase::Cooling) pose_.curl=1;
+            update();
+        }
+    }
 protected:
+    void showEvent(QShowEvent* e) override {
+        QWidget::showEvent(e);
+        if (watchedWindow_!=window()) {
+            if(watchedWindow_) watchedWindow_->removeEventFilter(this);
+            watchedWindow_=window();
+            watchedWindow_->installEventFilter(this);
+        }
+        resume();
+    }
+    void hideEvent(QHideEvent* e) override { pause(); QWidget::hideEvent(e); }
+    bool eventFilter(QObject* object,QEvent* event) override {
+        if(object==watchedWindow_ && event->type()==QEvent::WindowStateChange) {
+            if(window()->isMinimized()) pause(); else resume();
+        }
+        return QWidget::eventFilter(object,event);
+    }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button()==Qt::LeftButton) { notifyActivity(); e->accept(); }
+        else QWidget::mousePressEvent(e);
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.scale(width() / 86.0, height() / 86.0);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor("#342b48"));
-        p.drawEllipse(QRectF(5, 5, 76, 76));
-        QRadialGradient fur(QPointF(32, 29), 46);
-        fur.setColorAt(0, QColor("#ffe0bd"));
-        fur.setColorAt(1, QColor("#ba856f"));
-        p.setBrush(fur);
-        if (phase_ == catai::SessionPhase::Cooling) {
-            p.drawEllipse(QRectF(14, 37, 58, 31));
-            QPainterPath tail;
-            tail.moveTo(69, 48); tail.cubicTo(78, 70, 32, 79, 24, 61);
-            p.setPen(QPen(QColor("#e8b994"), 9, Qt::SolidLine, Qt::RoundCap));
-            p.drawPath(tail);
-            p.setPen(Qt::NoPen); p.setBrush(QColor("#f0c7a5"));
-            p.drawEllipse(QRectF(19, 33, 34, 24));
-            p.setPen(QPen(QColor("#59404d"), 1.5));
-            p.drawArc(QRectF(26, 42, 7, 5), 180 * 16, 180 * 16);
-            p.drawArc(QRectF(38, 42, 7, 5), 180 * 16, 180 * 16);
-            return;
-        }
-        QPainterPath ears;
-        ears.moveTo(17, 34); ears.lineTo(18, 13); ears.lineTo(37, 28);
-        ears.lineTo(50, 28); ears.lineTo(68, 13); ears.lineTo(69, 34); ears.closeSubpath();
-        p.drawPath(ears);
-        p.setBrush(QColor("#d99b9f"));
-        QPainterPath inner;
-        inner.moveTo(22, 29); inner.lineTo(22, 19); inner.lineTo(32, 29); inner.closeSubpath();
-        inner.moveTo(55, 29); inner.lineTo(64, 19); inner.lineTo(64, 29); inner.closeSubpath();
-        p.drawPath(inner);
-        p.setBrush(fur);
-        p.drawEllipse(QRectF(13, 25, 60, 44));
-        p.setBrush(QColor("#402f3c"));
-        const bool working = phase_ == catai::SessionPhase::Generating || phase_ == catai::SessionPhase::Admitting;
-        p.drawEllipse(QRectF(28, 39, 5, working ? 7 : 5));
-        p.drawEllipse(QRectF(53, 39, 5, working ? 7 : 5));
-        p.setBrush(QColor("#edaaa7"));
-        p.drawEllipse(QRectF(22, 49, 9, 4)); p.drawEllipse(QRectF(55, 49, 9, 4));
-        p.setBrush(QColor("#6e4c59"));
-        QPainterPath nose;
-        nose.moveTo(39, 49); nose.lineTo(47, 49); nose.lineTo(43, 53); nose.closeSubpath();
-        p.drawPath(nose);
-        p.setPen(QPen(QColor("#6e4c59"), 1.3));
-        p.drawArc(QRectF(37, 51, 7, 7), 180 * 16, 180 * 16);
-        p.drawArc(QRectF(43, 51, 7, 7), 180 * 16, 180 * 16);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QRectF area=rect().adjusted(1,1,-1,-1);
+        QRadialGradient glow(area.center(),area.width()*.63);
+        glow.setColorAt(0,QColor("#30253f"));
+        glow.setColorAt(1,QColor("#1e192c"));
+        p.setPen(QColor("#3c304e"));
+        p.setBrush(glow);
+        p.drawRoundedRect(area,10,10);
+
+        const double sampling=std::min({2.0,440.0/std::max(1,width()),236.0/std::max(1,height())});
+        const int w=std::max(1,int(width()*sampling)), h=std::max(1,int(height()*sampling));
+        auto frame=cat3d::render(w,h,pose_);
+        const double scale=std::min(h/2.38,w/5.0);
+        const cat3d::Vec view=cat3d::unit({3.2,2.55,5.0});
+        const cat3d::Vec right=cat3d::unit(cat3d::cross({0,1,0},view));
+        const cat3d::Vec up=cat3d::cross(view,right);
+        const cat3d::Vec location{pose_.x,0,pose_.z};
+        const double sx=(w*.5+scale*cat3d::dot(location,right))*width()/w;
+        const double sy=(h*.81-scale*cat3d::dot(location,up))*height()/h;
+        const double radius=scale*width()/w;
+        QRadialGradient shadow(QPointF(0,0),1);
+        shadow.setColorAt(0,QColor(10,7,18,155));
+        shadow.setColorAt(1,QColor(10,7,18,0));
+        p.save();
+        p.translate(sx,sy);
+        p.scale(radius*.95,radius*.27);
+        p.setPen(Qt::NoPen); p.setBrush(shadow);
+        p.drawEllipse(QRectF(-1,-1,2,2));
+        p.restore();
+        const QImage image(reinterpret_cast<const uchar*>(frame.pixels.data()),w,h,w*4,QImage::Format_ARGB32);
+        p.drawImage(rect(),image);
     }
 };
 
