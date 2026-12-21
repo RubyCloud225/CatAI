@@ -64,7 +64,7 @@ public:
         setTextInteractionFlags(Qt::TextSelectableByMouse|Qt::TextSelectableByKeyboard);
     }
     void updateText(const QString& text,bool markdown) {
-        if(markdown) document()->setMarkdown(text,QTextDocument::MarkdownDialectGitHub|QTextDocument::MarkdownNoHTML);
+        if(markdown) document()->setMarkdown(text,QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
         else setPlainText(text);
         fit();
         QTimer::singleShot(0,this,[this]{fit();});
