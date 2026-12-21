@@ -33,15 +33,21 @@ The existing terminal remains available through bash start.sh.
 - Select editor text and add the selection to the prompt explicitly.
 - Send prompts, display model reasoning/answer streams and cancel a request.
 - Choose comfort and reasoning controls; inspect inference/thermal activity.
-- The original procedural 3D cat walks in its Midnight habitat and curls up
-  after 25 seconds without editing or prompt activity. Click it to wake it.
+- Nebula, the original blue-grey procedural 3D cat, uses a continuous tapered
+  spline tail, green eyes and articulated facial features. It follows the
+  cursor in its habitat, blinks, wanders and curls up after 25 seconds.
+  Click it or resume typing to wake it with a stretch and yawn.
+- Build runs the selected trusted project's already-configured CMake build
+  (project/build/CMakeCache.txt), with operator confirmation and no shell.
+  Output is displayed in diagnostics; a normal zero exit makes Nebula jump,
+  while failure causes an ear droop. Inference cannot start during a build.
 - Its dependency-free C++ mesh renderer uses depth-buffered triangles and
-  lighting. Idle animation pauses when hidden, while inference is active,
-  during cooling (sleeping pose), and once the cat is asleep.
+  lighting. Idle animation pauses when hidden, while inference or a build
+  is active, during cooling (sleeping pose), and once the cat is asleep.
 
 The desktop uses the same native resource policy. It serialises inference,
 does not provide model-directed file access, and does not expose arbitrary
-shell, patch approval, compilation, verification or strategy-learning
+shell, patch approval, model-directed compilation, verification or strategy-learning
 controls. Those operator-controlled workflows stay in the CLI for now.
 User-initiated file editing is a native workspace operation, not a sandbox.
 Generated text is unverified and never executed automatically.
