@@ -1,4 +1,5 @@
 #include "MidnightWindow.hpp"
+#include "MahqBackend.hpp"
 #include "Mascot.hpp"
 #include "CodeHighlighter.hpp"
 #include "ChatTranscript.hpp"
@@ -143,6 +144,7 @@ class MidnightWindow final : public QMainWindow {
     Profile base_profile_{};
     std::optional<NativeModelFormat> model_format_;
     std::string model_tag_;
+    bool mahq_model_=false;
     bool fixed_model_=false, model_ready_=false, discovering_=false, has_chat_=false, workspace_open_=false;
     int selected_index_=-1;
     QProcess* discovery_=nullptr;
@@ -207,7 +209,7 @@ class MidnightWindow final : public QMainWindow {
         new_chat_->setEnabled(!busy_ && !building_);
         const bool adjustable=backend_ && model_ready_ && !busy_ && !building_ && !discovering_;
         comfort_->setEnabled(adjustable);
-        answer_budget_->setEnabled(adjustable);
+        answer_budget_->setEnabled(adjustable && !mahq_model_);
         reasoning_->setEnabled(adjustable && model_format_==NativeModelFormat::DeepSeekR1);
         show_thinking_->setEnabled(!busy_);
         save_->setEnabled(!current_file_.isEmpty() && editor_->document()->isModified());
@@ -467,7 +469,7 @@ class MidnightWindow final : public QMainWindow {
         if(home) composer_->setFocus();
     }
     void updateModelLabels() {
-        local_status_->setText(model_ready_ ? (session_.direct?"● Local · native":"● Local · Ollama") :
+        local_status_->setText(model_ready_ ? (mahq_model_?"● Local · MAHQ":session_.direct?"● Local · native":"● Local · Ollama") :
             (backend_?"No local model selected":"Preview"));
         model_label_->setText(model_ready_?models_->currentText():QStringLiteral("Local AI"));
         model_label_->setVisible(workspace_open_);
@@ -489,6 +491,12 @@ class MidnightWindow final : public QMainWindow {
             answer_budget_->currentData().toInt(),model_format_,*reasoning);
         if(!model_tag_.empty()) session_.profile.model=model_tag_;
         session_.direct=model_format_.has_value();
+        session_.interactive=!mahq_model_; // Send the exact prompt, without conversation augmentation.
+        if(mahq_model_) {
+            session_.profile.max_tokens=64;
+            session_.profile.cpu_only=true;
+            session_.profile.threads=2;
+        }
         session_.rate=comfort->rate;
         if(session_.direct) backend_->set_rate(comfort->rate);
         session_.comfort_mode=comfort->name;
@@ -502,11 +510,19 @@ class MidnightWindow final : public QMainWindow {
         if(fixed_model_ || busy_ || building_ || discovering_ || index<0 || index==selected_index_) return;
         const QString tag=models_->itemData(index).toString();
         if(tag.isEmpty()) return;
+        const bool mahq=models_->itemData(index,Qt::UserRole+2).toBool();
         const bool native=models_->itemData(index,Qt::UserRole+1).toBool();
         const auto format=native?native_model_format(tag.toStdString()):std::optional<NativeModelFormat>{};
         if(native && !format) return;
         std::unique_ptr<InferenceBackend> next;
-        if(native) {
+        if(mahq) {
+            try { next=std::make_unique<catai::desktop::MahqBackend>(); }
+            catch(const std::exception& e) {
+                QMessageBox::warning(this,"MAHQ Native",qtext(e.what()));
+                const QSignalBlocker block(models_); models_->setCurrentIndex(selected_index_);
+                return;
+            }
+        } else if(native) {
 #ifdef CATAI_LLAMA
             // Resolve known instruction-model GGUFs. Other model families
             // retain Ollama's own chat templates and conservative controls.
@@ -546,6 +562,7 @@ class MidnightWindow final : public QMainWindow {
         backend_=std::move(next);
         model_tag_=tag.toStdString();
         model_format_=format;
+        mahq_model_=mahq;
         applyDesktopPolicy();
         selected_index_=index; model_ready_=true;
         state_->setText("Ready");
@@ -563,7 +580,8 @@ class MidnightWindow final : public QMainWindow {
         std::vector<std::string> tags;
         if(success) try { tags=OllamaClient::parse_models(discovery_->readAllStandardOutput().toStdString()); }
         catch(const std::exception& e) { log(qtext(e.what())); success=false; }
-        if(!success || tags.empty()) {
+        const bool has_mahq=catai::desktop::MahqBackend::configured();
+        if((!success || tags.empty()) && !has_mahq) {
             if(success) {
                 const QSignalBlocker block(models_);
                 models_->clear(); model_ready_=false; selected_index_=-1;
@@ -572,10 +590,15 @@ class MidnightWindow final : public QMainWindow {
             controls(); updateModelLabels(); return;
         }
         const QString previous=models_->currentText();
-        int target=-1, qwen=-1, native_deepseek=-1;
+        int target=-1, qwen=-1, native_deepseek=-1, mahq_index=-1;
         {
             const QSignalBlocker block(models_);
             models_->clear();
+            if(has_mahq) {
+                models_->addItem("MAHQ Native · experimental","mahq-native");
+                mahq_index=models_->count()-1;
+                models_->setItemData(mahq_index,true,Qt::UserRole+2);
+            }
             for(const auto& name:tags) {
                 const QString tag=qtext(name);
                 models_->addItem(tag,tag);
@@ -595,10 +618,10 @@ class MidnightWindow final : public QMainWindow {
                      !models_->itemData(qwen,Qt::UserRole+1).toBool()))) qwen=preferred;
             }
             target=models_->findText(previous);
-            if(target<0) target=qwen>=0?qwen:(native_deepseek>=0?native_deepseek:0);
+            if(target<0) target=mahq_index>=0?mahq_index:(qwen>=0?qwen:(native_deepseek>=0?native_deepseek:0));
             models_->setCurrentIndex(target);
         }
-        if(model_ready_ && models_->currentText()==previous) {
+        if(model_ready_ && !mahq_model_ && models_->currentText()==previous) {
             selected_index_=target;
             state_->setText("Ready"); updateModelLabels(); controls(); return;
         }
