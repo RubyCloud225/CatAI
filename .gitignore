@@ -21,3 +21,8 @@ __pycache__/
 *.p12
 *.pfx
 *.zip
+
+# Google OAuth client/consent downloads (actual runtime files live outside checkout)
+client_secret*.json
+credentials.json
+token.json

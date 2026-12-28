@@ -211,7 +211,7 @@ inline std::string next_actions(const std::vector<Task>& tasks) {
     }
     return "Next actions (priority, then due date):\n"+summary(actions)+"Blocked:\n"+summary(blocked);
 }
-inline constexpr std::string_view help="/todo list [all] | /todo add PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo edit ID PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo status ID open|doing|blocked|done | /todo plan | /todo ask | /todo tell TEXT | /todo chat on|off";
+inline constexpr std::string_view help="/todo list [all] | /todo add PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo edit ID PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo status ID open|doing|blocked|done | /todo plan | /todo ask | /todo brief [ask] | /todo tell TEXT | /todo chat on|off";
 // Returns a prompt only for the explicit /todo ask command. Other actions remain deterministic.
 inline std::string command(const Store& store,std::string_view input,std::ostream& out) {
     if(input=="/todo"||input=="/todo help"){out<<help<<'\n';return {};}

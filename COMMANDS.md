@@ -614,3 +614,76 @@ a requested reminder is a dated task only.
 Portable acceptance tests: `P0-012A_todo_agent` and
 `P0-012B_todo_conversation` (CTest). Native Qt and live inference acceptance
 remain separate.
+
+## P0-012C — Daily briefing and read-only Google Calendar
+
+CatAI now shows overdue and due-today actionable tasks, blocked tasks and the next
+three priorities at startup. Desktop: **Briefing** (opens automatically when
+tasks exist or today's calendar is refreshed). Terminal: `/todo brief`.
+**Prepare chat plan** puts the briefing in the composer for explicit sending;
+`/todo brief ask` explicitly sends it to the selected model. Use a trusted
+local model; a submitted briefing may appear in retained chat history. Task chat
+also includes the authorised same-day calendar snapshot (up to 6000 bytes) for
+scheduling advice; regular coding chat does not automatically include it.
+Scheduling, invitation sending and calendar writes are not supported.
+
+### One-time setup (only on your Mac)
+
+1. In Google Cloud Console, enable Google Calendar API, configure the OAuth
+   consent screen, add your account as a test user if needed, and create an
+   OAuth client of type Desktop app. Keep the downloaded client JSON outside
+   this checkout. CatAI requests only `calendar.events.owned.readonly`.
+2. Use an authenticated **local** OpenShell gateway. Do not attach credentials,
+   providers, host mounts or proprietary code to this dedicated sandbox. Review
+   `security/openshell-calendar-policy.yaml` and your installed OpenShell CLI.
+   Create a separate sandbox with a reviewed image containing /usr/bin/curl:
+
+   ```bash
+   openshell sandbox create --name catai-calendar \
+       --from nvcr.io/nvidia/base/ubuntu:24.04 \
+       --policy security/openshell-calendar-policy.yaml \
+       --detach -- /bin/sleep infinity
+   openshell sandbox get catai-calendar --policy-only
+   openshell policy list catai-calendar
+   openshell sandbox exec -n catai-calendar --no-tty -- /usr/bin/curl --version
+   ```
+
+   Verify the effective policy/revision really applies, no providers or mounts
+   are attached and the sandbox is local. Do not change catai-dev or catai-analysis.
+   If supported, test denial of a disallowed network endpoint and a non-GET
+   request using no credentials; never use real tokens for policy probes.
+   An older OpenShell release may lack the required flags or REST enforcement;
+   upgrade rather than weakening the policy. The bridge rejects unexpected
+   effective policy fields and differences, including expanded defaults;
+   investigate the displayed policy before adapting to your installed release.
+3. From the CatAI checkout, install the optional OAuth and policy dependencies:
+
+   ```bash
+   python3 -m venv "$HOME/.catai-calendar-venv"
+   "$HOME/.catai-calendar-venv/bin/python" -m pip install google-auth-oauthlib PyYAML
+   bash start.sh --calendar-setup "$HOME/Downloads/client_secret_….json"
+   ```
+
+   Substitute the actual downloaded filename. Complete Google consent in your
+   browser. No password is entered into CatAI. The host helper exchanges the
+   code and refreshes the token with Google; only a short-lived access token
+   passes via stdin through the local OpenShell gateway to curl. The refresh
+   token is stored in a private local JSON file (not encrypted); keep the
+   machine and OAuth client configuration trusted. Google consent scope covers
+   owned calendars, but the sandbox request is restricted to the primary calendar.
+
+4. Rebuild the updated application with your existing native build settings.
+   Start using `bash start.sh` or `bash start.sh --gui`. The launcher refreshes
+   today's primary calendar once per launch when consent exists; an unavailable
+   calendar does not prevent startup. The snapshot is a private file outside
+   the checkout, limited to event title and start/end (no attendees, notes or
+   locations), capped at 100 events, and rejected on a stale date or refresh
+   failure. No polling or background notification service.
+
+Disable with `bash start.sh --calendar-disable`; also revoke the OAuth grant
+in your Google Account and delete the dedicated sandbox if no longer needed.
+No other sandbox's network permissions are changed. Native Mac/OpenShell/Google
+live acceptance is required; offline fixtures do not certify actual enforcement.
+
+Offline tests: `P0-012C_todo_briefing` (CTest), plus
+`python3 tests/test_calendar_bridge.py` with PyYAML installed.

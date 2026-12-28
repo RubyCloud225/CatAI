@@ -6,6 +6,7 @@
 #include "AgentSurface.hpp"
 #include "TodoDialog.hpp"
 #include "catai/TodoConversation.hpp"
+#include "catai/TodoBriefing.hpp"
 #include <QDialogButtonBox>
 #include "catai/Comfort.hpp"
 #include "catai/DesktopInferencePolicy.hpp"
@@ -257,6 +258,23 @@ class MidnightWindow final : public QMainWindow {
             chat_->appendChunk(thinking,decoded);
         }
     }
+    void showBriefing(){
+        try{
+            const auto brief=todo::daily_brief();
+            QDialog dialog(this);dialog.setWindowTitle("CatAI · Daily briefing");dialog.resize(700,540);
+            auto* layout=new QVBoxLayout(&dialog);
+            auto* view=new QPlainTextEdit(&dialog);view->setReadOnly(true);view->setPlainText(qtext(brief));layout->addWidget(view,1);
+            auto* actions=new QHBoxLayout;
+            auto* plan=button("Prepare chat plan",actions);auto* close=button("Close",actions);layout->addLayout(actions);
+            plan->setEnabled(!busy_&&!building_&&composer_->toPlainText().trimmed().isEmpty());
+            connect(plan,&QPushButton::clicked,&dialog,[&]{
+                try{task_chat_->setChecked(false);composer_->setPlainText(qtext(todo::briefing_prompt(brief)));dialog.accept();}
+                catch(const std::exception& e){QMessageBox::warning(&dialog,"Daily briefing",qtext(e.what()));}
+            });
+            connect(close,&QPushButton::clicked,&dialog,&QDialog::reject);
+            dialog.exec();
+        }catch(const std::exception& e){QMessageBox::warning(this,"Daily briefing",qtext(e.what()));}
+    }
     void reviewTaskChanges(const todo::ProposalCapture& capture,const std::vector<todo::Task>& snapshot,bool successful) {
         try {
             auto review=capture.review(snapshot,successful);
@@ -292,7 +310,8 @@ class MidnightWindow final : public QMainWindow {
         if(task_chat_->isChecked()){
             try{
                 task_snapshot=todo::Store{}.list();
-                prompt=todo::conversational_prompt(prompt,*task_snapshot,todo::local_date());
+                const auto today=todo::local_date();
+                prompt=todo::conversational_prompt(prompt,*task_snapshot,today,todo::startup_calendar(today));
             }catch(const std::exception& e){QMessageBox::warning(this,"CatAI tasks",qtext(e.what()));return;}
         }
         if (worker_.joinable()) worker_.join();
@@ -679,6 +698,8 @@ class MidnightWindow final : public QMainWindow {
         model_label_ = new QLabel(backend_ ? (session_.direct ? "Local GGUF · llama.cpp" : "Local Ollama") : "Preview · no model");
         model_label_->setObjectName("muted"); top->addWidget(model_label_);
         auto* tasks=button("Tasks",top);
+        auto* briefing=button("Briefing",top);
+        connect(briefing,&QPushButton::clicked,this,[this]{showBriefing();});
         new_chat_=button("New chat",top);
         workspace_toggle_=button("Workspace",top);
         auto* open = button("Open project…", top);
@@ -759,7 +780,7 @@ class MidnightWindow final : public QMainWindow {
         actions->addWidget(models_,1);
         local_status_=new QLabel("Local"); local_status_->setObjectName("localStatus"); actions->addWidget(local_status_);
         task_chat_=new QCheckBox("Task chat");actions->addWidget(task_chat_);
-        task_chat_->setToolTip("Talk naturally about your tasks. Changes require your approval.");
+        task_chat_->setToolTip("Talk about tasks and the authorised daily calendar snapshot. Changes require approval.");
         connect(task_chat_,&QCheckBox::toggled,this,[this](bool on){
             composer_->setPlaceholderText(on?"Tell me what you need to do…":"What shall we build today?");
         });
@@ -875,6 +896,12 @@ class MidnightWindow final : public QMainWindow {
         connect(saveShortcut, &QShortcut::activated, this, [this] { if (save_->isEnabled()) saveFile(); });
         refreshLayout();
         controls();
+        QTimer::singleShot(0,this,[this]{
+            try{
+                const auto* ready=std::getenv("CATAI_CALENDAR_STARTUP");
+                if((ready&&std::string_view(ready)=="ready")||!todo::Store{}.list().empty())showBriefing();
+            }catch(const std::exception& e){log(qtext(e.what()));}
+        });
     }
 protected:
     bool eventFilter(QObject* object,QEvent* event) override {

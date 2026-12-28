@@ -8,6 +8,7 @@
 #include "catai/SessionStore.hpp"
 #include "catai/TodoAgent.hpp"
 #include "catai/TodoConversation.hpp"
+#include "catai/TodoBriefing.hpp"
 #include "catai/ExecutionBroker.hpp"
 #include "catai/Comfort.hpp"
 #include <memory>
@@ -127,13 +128,16 @@ int run_session(SessionState& session, InferenceBackend& client,
     };
     if(!interactive)return run_request();
     std::cout<<"Text-only model session; compact in-memory conversation; no model file or shell tools. Operator sandbox diagnostics available. /help for commands.\n";
+    try{std::cout<<catai::safe_text(catai::todo::daily_brief())<<'\n';}
+    catch(const std::exception& e){std::cerr<<"Briefing unavailable: "<<catai::safe_text(e.what())<<'\n';}
     catai::ExecutionBroker broker;
     std::string input, queued_repair;
     bool repair_chain=false,task_chat=false;
     auto task_request=[&](const std::string& request){
         try {
             const catai::todo::Store store;const auto snapshot=store.list();
-            prompt=catai::todo::conversational_prompt(request,snapshot,catai::todo::local_date());
+            const auto today=catai::todo::local_date();
+            prompt=catai::todo::conversational_prompt(request,snapshot,today,catai::todo::startup_calendar(today));
             catai::todo::ProposalCapture capture;task_capture=&capture;
             int rc=1;try{rc=run_request();}catch(...){task_capture=nullptr;throw;}
             task_capture=nullptr;
@@ -183,6 +187,14 @@ int run_session(SessionState& session, InferenceBackend& client,
             continue;
         }
         if(input=="/exit")break;
+        if(input=="/todo brief"||input=="/todo brief ask"){
+            try{
+                const auto brief=catai::todo::daily_brief();
+                if(input.ends_with(" ask")){prompt=catai::todo::briefing_prompt(brief);(void)run_request();}
+                else std::cout<<catai::safe_text(brief)<<'\n';
+            }catch(const std::exception& e){std::cerr<<"Briefing: "<<catai::safe_text(e.what())<<'\n';}
+            continue;
+        }
         if(input=="/todo chat on"||input=="/todo chat off"){
             task_chat=input.ends_with(" on");std::cout<<"Task chat "<<(task_chat?"on":"off")<<'\n';continue;
         }
@@ -196,7 +208,7 @@ int run_session(SessionState& session, InferenceBackend& client,
             }catch(const std::exception& e){std::cerr<<paint("[CatAI: ERROR] "+std::string(e.what()),Tone::Red)<<'\n';}
             continue;
         }
-        if(input=="/help"){std::cout<<"/help /todo [help|list|add|edit|status|plan|ask|tell TEXT|chat on|chat off] /strategy on|off|status|learn /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|behavior|run|status|reset|cancel] /exit\n";continue;}
+        if(input=="/help"){std::cout<<"/help /todo [help|list|add|edit|status|plan|ask|brief [ask]|tell TEXT|chat on|chat off] /strategy on|off|status|learn /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|behavior|run|status|reset|cancel] /exit\n";continue;}
         if(input=="/security"||input=="/sandbox"){std::cout<<catai::SecurityBoundary{}.status()<<'\n';continue;}
         if(input=="/permissions"){std::cout<<"Model capabilities: all denied. Operator-only fixed sandbox diagnostics available.\n";continue;}
         if(input=="/sandbox lock"){fifo_reset();repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();broker.lock();std::cout<<"Diagnostics locked; model tools remain denied.\n";continue;}

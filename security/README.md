@@ -13,3 +13,14 @@ References: https://docs.nvidia.com/openshell/latest/reference/policy-schema and
 ## P0-006B — launcher and preliminary acceptance tooling
 - `bash start.sh` launches the existing native direct backend with Balanced defaults, using local Ollama model metadata or `CATAI_GGUF` (absolute readable path). No builds, downloads or gateway startup.
 - `bash scripts/openshell_acceptance.sh catai-probe` extends the operator smoke probe with symlink/traversal write-denial checks. These may be denied by Unix permissions alone and are not proof of isolation. All capabilities remain locked; live Mac gateway, effective policy, readable canary, controlled network tests, host isolation, resource limits and failure-closed tests are outstanding.
+
+## P0-012C — calendar-only capability
+
+The separate `security/openshell-calendar-policy.yaml` grants only curl HTTPS
+GET to the Google primary calendar events endpoint. All coding and verifier
+sandbox policies remain unchanged. The native launcher calls a fixed operator
+bridge, not model-generated commands. Google refresh credentials remain on the
+host; the dedicated local sandbox receives a short-lived access token via stdin.
+No calendar write, provider attach, host mount or general browsing permission.
+Review the effective policy, gateway locality and enforcement before consent;
+see COMMANDS.md for setup. Runtime verification must be done on the Mac.

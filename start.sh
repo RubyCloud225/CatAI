@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
-# Operator launcher: local Ollama discovery; no downloads, builds or sandbox provisioning.
+# Operator launcher: optional read-only calendar snapshot and local Ollama discovery.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CALENDAR_PYTHON="$HOME/.catai-calendar-venv/bin/python"
+if [[ $# -eq 2 && $1 == --calendar-setup ]]; then
+    if [[ ! -x "$CALENDAR_PYTHON" ]]; then
+        echo 'Create the calendar venv and install dependencies first (see COMMANDS.md).' >&2
+        exit 1
+    fi
+    exec "$CALENDAR_PYTHON" "$ROOT/scripts/calendar_bridge.py" setup "$2"
+elif [[ $# -eq 1 && $1 == --calendar-disable ]]; then
+    exec "$CALENDAR_PYTHON" "$ROOT/scripts/calendar_bridge.py" disable
+fi
 APP="$ROOT/build/catai"
 GUI=false
 if [[ $# -eq 1 && $1 == --gui ]]; then
@@ -15,6 +25,21 @@ fi
 if [[ ! -x "$APP" ]]; then
     echo "CatAI executable is not built: $APP. See COMMANDS.md for native build commands." >&2
     exit 1
+fi
+
+# Only opted-in users have a consent record. No login, provisioning or network
+# request is attempted for other users. A failed refresh never stops CatAI.
+export CATAI_CALENDAR_STARTUP=unavailable
+if [[ -e "$HOME/.catai-calendar/credentials.json" ]]; then
+    if [[ -x "$CALENDAR_PYTHON" ]]; then
+        if "$CALENDAR_PYTHON" "$ROOT/scripts/calendar_bridge.py" refresh; then
+            export CATAI_CALENDAR_STARTUP=ready
+        else
+            echo 'Calendar unavailable; continuing with local tasks.' >&2
+        fi
+    else
+        echo 'Calendar venv unavailable; continuing with local tasks.' >&2
+    fi
 fi
 
 SERVER_PID=''
