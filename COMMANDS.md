@@ -582,3 +582,35 @@ Priority: `high`, `normal`, `low`. Dates: `YYYY-MM-DD` or `-`; category is a sin
 Tasks persist outside the repository in `~/.catai-todo/tasks.tsv`, with an owner-only directory and file. This is local plaintext storage, not encryption. Do not store passwords, secrets or sensitive personal details. Completed tasks remain in history, and the initial store is limited to 512 records. No personal tasks are bundled.
 
 Targeted portable test: `c++ -std=c++20 -Wall -Wextra -Wpedantic -Iinclude tests/test_todo_agent.cpp -o /tmp/catai-todo-test && /tmp/catai-todo-test`. CTest target: `P0-012A_todo_agent`. Native Qt desktop build and runtime acceptance are separate.
+
+## P0-012B — Natural-language task chat
+
+Select **Task chat** next to the desktop composer, then talk normally:
+- "Add a high-priority task to review the proposal next Tuesday."
+- "Move the meeting to Friday, and mark the report done."
+- "What should I work on today?"
+
+Switch off Task chat to return to regular coding chat. In the terminal use
+`/todo chat on`, plain-language messages, and `/todo chat off`, or use
+`/todo tell TEXT` for a single request. Task chat uses the selected inference backend
+and the existing context/memory pipeline; the task snapshot and generated proposal
+may be retained in conversation history. Use a trusted local model and avoid secrets.
+
+The model can propose up to 12 adds, edits or status changes per response.
+Relative dates use the machine's local date. Ordinary planning answers are
+read-only. A strict, bounded response protocol is checked before a review
+shows the exact before/after values; only **Apply task changes** (desktop)
+or typing `APPLY` (terminal) saves them. The operator can reject the whole batch.
+The store compares the reviewed snapshot under its lock and rejects stale
+reviews, malformed rows, unknown IDs, unsupported commands and incomplete
+generation. It never deletes tasks or grants model tool access.
+
+Task-chat prompts are limited to 4096 request bytes and a 10000-byte task
+snapshot; larger task lists can still be managed manually. Model reliability
+varies: malformed or non-protocol answers cannot mutate the store. The
+feature does not send messages, create calendar events or schedule reminders;
+a requested reminder is a dated task only.
+
+Portable acceptance tests: `P0-012A_todo_agent` and
+`P0-012B_todo_conversation` (CTest). Native Qt and live inference acceptance
+remain separate.

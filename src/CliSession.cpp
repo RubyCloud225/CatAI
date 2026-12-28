@@ -7,6 +7,7 @@
 #include "catai/ConversationMemory.hpp"
 #include "catai/SessionStore.hpp"
 #include "catai/TodoAgent.hpp"
+#include "catai/TodoConversation.hpp"
 #include "catai/ExecutionBroker.hpp"
 #include "catai/Comfort.hpp"
 #include <memory>
@@ -88,6 +89,7 @@ int run_session(SessionState& session, InferenceBackend& client,
     auto session_report = [&](std::ostream& out = std::cout) {
         session.write_report(out);
     };
+    catai::todo::ProposalCapture* task_capture=nullptr;
     auto run_request = [&]() -> int {
         interrupted = 0;
         catai::StreamRenderer renderer(std::cout, color, show_thinking);
@@ -100,9 +102,11 @@ int run_session(SessionState& session, InferenceBackend& client,
             using Kind = catai::SessionEventKind;
             switch (event.kind) {
                 case Kind::ModelChunk:
+                    if(task_capture&&!event.thinking)task_capture->append(event.text);
                     renderer.feed(event.thinking, event.text);
                     break;
                 case Kind::ModelFinished:
+                    if(task_capture)task_capture->finish(event.text);
                     renderer.finish();
                     break;
                 case Kind::Diagnostic: {
@@ -125,7 +129,23 @@ int run_session(SessionState& session, InferenceBackend& client,
     std::cout<<"Text-only model session; compact in-memory conversation; no model file or shell tools. Operator sandbox diagnostics available. /help for commands.\n";
     catai::ExecutionBroker broker;
     std::string input, queued_repair;
-    bool repair_chain=false;
+    bool repair_chain=false,task_chat=false;
+    auto task_request=[&](const std::string& request){
+        try {
+            const catai::todo::Store store;const auto snapshot=store.list();
+            prompt=catai::todo::conversational_prompt(request,snapshot,catai::todo::local_date());
+            catai::todo::ProposalCapture capture;task_capture=&capture;
+            int rc=1;try{rc=run_request();}catch(...){task_capture=nullptr;throw;}
+            task_capture=nullptr;
+            auto review=capture.review(snapshot,rc==0&&!interrupted);
+            if(!review.has_changes())return;
+            std::cout<<"\nReview proposed task changes:\n"<<catai::safe_text(review.description)
+                     <<"Type APPLY to save this batch: "<<std::flush;
+            std::string approval;
+            if(!std::getline(std::cin,approval)||interrupted||approval!="APPLY"){std::cout<<"Task changes declined.\n";return;}
+            review.apply(store);std::cout<<"Task changes saved.\n";
+        }catch(const std::exception& e){std::cerr<<"Task chat: "<<catai::safe_text(e.what())<<'\n';}
+    };
     auto& fifo_prompt = session.fifo_prompt;
     auto& fifo_evidence = session.fifo_evidence;
     auto& fifo_status = session.fifo_status;
@@ -158,11 +178,15 @@ int run_session(SessionState& session, InferenceBackend& client,
                 else overflow=true;
             }
             if(overflow)std::cout<<"Paste exceeds 32 KiB; discarded.\n";
-            else if(submit&&!body.empty()){prompt=body;(void)run_request();}
+            else if(submit&&!body.empty()){if(task_chat)task_request(body);else{prompt=body;(void)run_request();}}
             else std::cout<<"Paste discarded.\n";
             continue;
         }
         if(input=="/exit")break;
+        if(input=="/todo chat on"||input=="/todo chat off"){
+            task_chat=input.ends_with(" on");std::cout<<"Task chat "<<(task_chat?"on":"off")<<'\n';continue;
+        }
+        if(input.starts_with("/todo tell ")){task_request(input.substr(11));continue;}
         if(input=="/todo"||input.starts_with("/todo ")){
             try {
                 std::ostringstream task_output;
@@ -172,7 +196,7 @@ int run_session(SessionState& session, InferenceBackend& client,
             }catch(const std::exception& e){std::cerr<<paint("[CatAI: ERROR] "+std::string(e.what()),Tone::Red)<<'\n';}
             continue;
         }
-        if(input=="/help"){std::cout<<"/help /todo [help|list|add|edit|status|plan|ask] /strategy on|off|status|learn /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|behavior|run|status|reset|cancel] /exit\n";continue;}
+        if(input=="/help"){std::cout<<"/help /todo [help|list|add|edit|status|plan|ask|tell TEXT|chat on|chat off] /strategy on|off|status|learn /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|behavior|run|status|reset|cancel] /exit\n";continue;}
         if(input=="/security"||input=="/sandbox"){std::cout<<catai::SecurityBoundary{}.status()<<'\n';continue;}
         if(input=="/permissions"){std::cout<<"Model capabilities: all denied. Operator-only fixed sandbox diagnostics available.\n";continue;}
         if(input=="/sandbox lock"){fifo_reset();repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();broker.lock();std::cout<<"Diagnostics locked; model tools remain denied.\n";continue;}
@@ -438,7 +462,7 @@ int run_session(SessionState& session, InferenceBackend& client,
         if(input.starts_with("/budget ")||input.starts_with("/context ")){bool ctx=input.starts_with("/context ");auto v=std::string_view(input).substr(ctx?9:8);int n=0;auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),n);if(gguf.empty()||ec!=std::errc{}||end!=v.data()+v.size()||!(ctx?catai::valid_context(n):catai::valid_budget(n))){std::cout<<"Invalid limit or unsupported backend (context 2048..32768; budget 1..12288).\n";continue;}if(ctx)selected.context=n;else{selected.max_tokens=n;selected.reasoning_tokens=std::min(selected.reasoning_tokens,std::max(0,n-1));selected.answer_tokens=n-selected.reasoning_tokens;adaptive_reasoning=false;}budgets();continue;}
         if(input.starts_with("/rate ")){auto v=std::string_view(input).substr(6);int n=0;auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),n);if(ec==std::errc{}&&end==v.data()+v.size()&&n>=1&&n<=60&&client.set_rate(n)){rate=n;comfort_mode="custom";std::cout<<"Target: "<<rate<<" t/s\n";}else std::cout<<"Rate requires direct backend and 1..60\n";continue;}
         if(input.starts_with('/')){std::cout<<paint("[CatAI: ERROR] Unknown command; /help",Tone::Red)<<'\n';continue;}
-        prompt=input; (void)run_request();
+        if(task_chat)task_request(input);else{prompt=input;(void)run_request();}
     }
     if(!gguf.empty())client.unload(*profile);return 0;
 }

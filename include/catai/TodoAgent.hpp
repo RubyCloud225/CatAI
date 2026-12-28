@@ -153,6 +153,17 @@ public:
         Task t{id,"open",std::move(priority),std::move(due),std::move(category),std::move(title)};
         validate(t);tasks.push_back(std::move(t));tx.save(tasks);return id;
     }
+    // Apply one reviewed batch under the same lock; reject stale reviews.
+    void apply_review(const std::vector<Task>& before,const std::vector<Task>& after) const {
+        if(after.size()<before.size()||after.size()>max_tasks)throw std::runtime_error("Invalid reviewed batch size");
+        for(std::size_t i=0;i<after.size();++i) {
+            validate(after[i]);
+            if(after[i].id!=i+1)throw std::runtime_error("Invalid reviewed task ID");
+        }
+        detail::Transaction tx(directory_);
+        if(detail::encode(tx.load())!=detail::encode(before))throw std::runtime_error("Task list changed; request a fresh proposal");
+        tx.save(after);
+    }
     void set_status(unsigned id,std::string status) const {
         if(!valid_status(status))throw std::runtime_error("Status must be open, doing, blocked or done");
         detail::Transaction tx(directory_);auto tasks=tx.load();
@@ -200,7 +211,7 @@ inline std::string next_actions(const std::vector<Task>& tasks) {
     }
     return "Next actions (priority, then due date):\n"+summary(actions)+"Blocked:\n"+summary(blocked);
 }
-inline constexpr std::string_view help="/todo list [all] | /todo add PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo edit ID PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo status ID open|doing|blocked|done | /todo plan | /todo ask";
+inline constexpr std::string_view help="/todo list [all] | /todo add PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo edit ID PRIORITY YYYY-MM-DD|- CATEGORY TITLE | /todo status ID open|doing|blocked|done | /todo plan | /todo ask | /todo tell TEXT | /todo chat on|off";
 // Returns a prompt only for the explicit /todo ask command. Other actions remain deterministic.
 inline std::string command(const Store& store,std::string_view input,std::ostream& out) {
     if(input=="/todo"||input=="/todo help"){out<<help<<'\n';return {};}

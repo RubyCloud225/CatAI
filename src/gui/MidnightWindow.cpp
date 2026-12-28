@@ -5,6 +5,8 @@
 #include "ChatTranscript.hpp"
 #include "AgentSurface.hpp"
 #include "TodoDialog.hpp"
+#include "catai/TodoConversation.hpp"
+#include <QDialogButtonBox>
 #include "catai/Comfort.hpp"
 #include "catai/DesktopInferencePolicy.hpp"
 #include "catai/InferenceSession.hpp"
@@ -174,6 +176,7 @@ class MidnightWindow final : public QMainWindow {
     QLabel *file_label_ = nullptr, *project_label_ = nullptr, *state_ = nullptr, *model_label_ = nullptr;
     QPushButton *send_ = nullptr, *stop_ = nullptr, *new_chat_ = nullptr, *save_ = nullptr;
     QCheckBox* show_thinking_ = nullptr;
+    QCheckBox* task_chat_ = nullptr;
     QComboBox *comfort_ = nullptr, *reasoning_ = nullptr;
     QFileSystemModel* files_ = nullptr;
     QTreeView* tree_ = nullptr;
@@ -213,6 +216,7 @@ class MidnightWindow final : public QMainWindow {
         answer_budget_->setEnabled(adjustable && !mahq_model_);
         reasoning_->setEnabled(adjustable && model_format_==NativeModelFormat::DeepSeekR1);
         show_thinking_->setEnabled(!busy_);
+        task_chat_->setEnabled(!busy_);
         save_->setEnabled(!current_file_.isEmpty() && editor_->document()->isModified());
     }
     void setPhase(SessionPhase phase, int status = 0) {
@@ -253,6 +257,27 @@ class MidnightWindow final : public QMainWindow {
             chat_->appendChunk(thinking,decoded);
         }
     }
+    void reviewTaskChanges(const todo::ProposalCapture& capture,const std::vector<todo::Task>& snapshot,bool successful) {
+        try {
+            auto review=capture.review(snapshot,successful);
+            if(!review.has_changes())return;
+            QDialog dialog(this);dialog.setWindowTitle("Review task changes");dialog.resize(640,400);
+            auto* layout=new QVBoxLayout(&dialog);
+            auto* label=new QLabel("Review the proposed changes. Nothing is saved until you approve.",&dialog);
+            label->setWordWrap(true);layout->addWidget(label);
+            auto* preview=new QPlainTextEdit(&dialog);preview->setReadOnly(true);
+            preview->setPlainText(qtext(review.description));layout->addWidget(preview,1);
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,&dialog);
+            buttons->button(QDialogButtonBox::Save)->setText("Apply task changes");
+            buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+            buttons->button(QDialogButtonBox::Save)->setAutoDefault(false);
+            layout->addWidget(buttons);
+            connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            if(dialog.exec()==QDialog::Accepted){review.apply(todo::Store{});chat_->notice("Task changes saved.");}
+            else chat_->notice("Task changes declined.");
+        }catch(const std::exception& e){chat_->notice(qtext(e.what()));}
+    }
     void send() {
         if (!backend_ || !model_ready_ || busy_ || building_ || discovering_) return;
         const QString text = composer_->toPlainText();
@@ -261,6 +286,14 @@ class MidnightWindow final : public QMainWindow {
         if (bytes.size() > max_prompt_bytes || bytes.contains('\0')) {
             QMessageBox::warning(this, "CatAI", "Prompt exceeds the 32 KiB limit or contains NUL.");
             return;
+        }
+        std::string prompt(bytes.constData(),static_cast<size_t>(bytes.size()));
+        std::optional<std::vector<todo::Task>> task_snapshot;
+        if(task_chat_->isChecked()){
+            try{
+                task_snapshot=todo::Store{}.list();
+                prompt=todo::conversational_prompt(prompt,*task_snapshot,todo::local_date());
+            }catch(const std::exception& e){QMessageBox::warning(this,"CatAI tasks",qtext(e.what()));return;}
         }
         if (worker_.joinable()) worker_.join();
         composer_->clear();
@@ -273,14 +306,18 @@ class MidnightWindow final : public QMainWindow {
         busy_ = true; cancel_.store(false);
         setPhase(SessionPhase::Admitting);
         controls();
-        const std::string prompt(bytes.constData(), static_cast<size_t>(bytes.size()));
         // SessionState, model weights and thermal monitor are accessed by
         // exactly one inference owner. UI only receives copied queued events.
         try {
-            worker_ = std::thread([this, prompt] {
+            worker_ = std::thread([this, prompt,task_snapshot] {
+                todo::ProposalCapture capture;
                 RequestHooks hooks;
                 hooks.cancelled = [this] { return cancel_.load(); };
-                hooks.on_event = [this](const SessionEvent& e) {
+                hooks.on_event = [this,&capture,&task_snapshot](const SessionEvent& e) {
+                    if(task_snapshot){
+                        if(e.kind==SessionEventKind::ModelChunk&&!e.thinking)capture.append(e.text);
+                        if(e.kind==SessionEventKind::ModelFinished)capture.finish(e.text);
+                    }
                     const auto kind = e.kind;
                     const auto phase = e.phase;
                     const int status = e.status;
@@ -298,12 +335,13 @@ class MidnightWindow final : public QMainWindow {
                         log(qtext(message)); chat_->notice(qtext(message));
                     }, Qt::QueuedConnection);
                 }
-                QMetaObject::invokeMethod(this, [this, rc] {
+                QMetaObject::invokeMethod(this, [this, rc,capture=std::move(capture),task_snapshot] {
                     if (worker_.joinable()) worker_.join();
                     busy_ = false;
                     chat_->finishTurn(rc);
                     setPhase(SessionPhase::Idle, rc);
                     controls();
+                    if(task_snapshot&&!close_pending_)reviewTaskChanges(capture,*task_snapshot,rc==0&&!cancel_.load());
                     if (close_pending_) { close_pending_ = false; QTimer::singleShot(0, this, [this] { close(); }); }
                 }, Qt::QueuedConnection);
             });
@@ -720,6 +758,11 @@ class MidnightWindow final : public QMainWindow {
         models_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         actions->addWidget(models_,1);
         local_status_=new QLabel("Local"); local_status_->setObjectName("localStatus"); actions->addWidget(local_status_);
+        task_chat_=new QCheckBox("Task chat");actions->addWidget(task_chat_);
+        task_chat_->setToolTip("Talk naturally about your tasks. Changes require your approval.");
+        connect(task_chat_,&QCheckBox::toggled,this,[this](bool on){
+            composer_->setPlaceholderText(on?"Tell me what you need to do…":"What shall we build today?");
+        });
         auto* settings_button=button("Settings",actions);
         settings_button->setCheckable(true);
         stop_ = button("Stop", actions);
@@ -787,7 +830,7 @@ class MidnightWindow final : public QMainWindow {
                 if(busy_ || building_ || !composer_->toPlainText().trimmed().isEmpty()) {
                     QMessageBox::information(this,"CatAI tasks","Finish the current request or clear your draft before preparing a task plan.");return;
                 }
-                workspace_open_=false;refreshLayout();composer_->setPlainText(dialog.prepared_prompt());composer_->setFocus();
+                task_chat_->setChecked(false);workspace_open_=false;refreshLayout();composer_->setPlainText(dialog.prepared_prompt());composer_->setFocus();
             }catch(const std::exception& e){QMessageBox::warning(this,"CatAI tasks",qtext(e.what()));}
         });
         connect(open, &QPushButton::clicked, this, [this] { openProject(); });
