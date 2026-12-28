@@ -4,6 +4,7 @@
 #include "CodeHighlighter.hpp"
 #include "ChatTranscript.hpp"
 #include "AgentSurface.hpp"
+#include "TodoDialog.hpp"
 #include "catai/Comfort.hpp"
 #include "catai/DesktopInferencePolicy.hpp"
 #include "catai/InferenceSession.hpp"
@@ -639,6 +640,7 @@ class MidnightWindow final : public QMainWindow {
         top->addStretch();
         model_label_ = new QLabel(backend_ ? (session_.direct ? "Local GGUF · llama.cpp" : "Local Ollama") : "Preview · no model");
         model_label_->setObjectName("muted"); top->addWidget(model_label_);
+        auto* tasks=button("Tasks",top);
         new_chat_=button("New chat",top);
         workspace_toggle_=button("Workspace",top);
         auto* open = button("Open project…", top);
@@ -777,6 +779,16 @@ class MidnightWindow final : public QMainWindow {
         connect(refresh_models_,&QPushButton::clicked,this,[this]{discoverModels();});
         connect(workspace_toggle_,&QPushButton::clicked,this,[this]{
             workspace_open_=!workspace_open_; refreshLayout();
+        });
+        connect(tasks,&QPushButton::clicked,this,[this]{
+            try {
+                catai::desktop::TodoDialog dialog(this);
+                if(dialog.exec()!=QDialog::Accepted || dialog.prepared_prompt().isEmpty())return;
+                if(busy_ || building_ || !composer_->toPlainText().trimmed().isEmpty()) {
+                    QMessageBox::information(this,"CatAI tasks","Finish the current request or clear your draft before preparing a task plan.");return;
+                }
+                workspace_open_=false;refreshLayout();composer_->setPlainText(dialog.prepared_prompt());composer_->setFocus();
+            }catch(const std::exception& e){QMessageBox::warning(this,"CatAI tasks",qtext(e.what()));}
         });
         connect(open, &QPushButton::clicked, this, [this] { openProject(); });
         connect(save_, &QPushButton::clicked, this, [this] { saveFile(); });

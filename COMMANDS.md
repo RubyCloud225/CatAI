@@ -558,3 +558,27 @@ Analysis requires operator approval and uses catai-analysis.
 Arbitrary generated-source compilation and execution remain locked.
 Successful AST extraction does not establish behavioural correctness.
 
+
+## P0-012A — Local task agent
+
+Desktop: choose **Tasks** in the top bar to add, edit, prioritise and change task status. **Prepare chat plan** fills an empty composer with a planning prompt for review; press Send explicitly to use the selected local model. It never sends automatically.
+
+Terminal (inside CatAI):
+
+```text
+/todo add high 2027-03-01 Research Review benchmark evidence
+/todo add normal - Learning Practise Mandarin
+/todo list
+/todo edit 2 normal 2027-03-05 Learning Practise Mandarin
+/todo status 1 doing
+/todo status 1 done
+/todo list all
+/todo plan
+/todo ask
+```
+
+Priority: `high`, `normal`, `low`. Dates: `YYYY-MM-DD` or `-`; category is a single token in the CLI. Status: `open`, `doing`, `blocked`, `done`. `/todo plan` ranks the next three actionable tasks and lists blockers without inference. `/todo ask` explicitly submits a bounded review-only brief to the selected local inference backend; it cannot modify tasks or execute tools. Such prompts may appear in retained conversation memory if enabled. No external accounts, background scheduling, credential storage, notifications, or tool permissions are added.
+
+Tasks persist outside the repository in `~/.catai-todo/tasks.tsv`, with an owner-only directory and file. This is local plaintext storage, not encryption. Do not store passwords, secrets or sensitive personal details. Completed tasks remain in history, and the initial store is limited to 512 records. No personal tasks are bundled.
+
+Targeted portable test: `c++ -std=c++20 -Wall -Wextra -Wpedantic -Iinclude tests/test_todo_agent.cpp -o /tmp/catai-todo-test && /tmp/catai-todo-test`. CTest target: `P0-012A_todo_agent`. Native Qt desktop build and runtime acceptance are separate.

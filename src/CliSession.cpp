@@ -6,6 +6,7 @@
 #include "catai/Repository.hpp"
 #include "catai/ConversationMemory.hpp"
 #include "catai/SessionStore.hpp"
+#include "catai/TodoAgent.hpp"
 #include "catai/ExecutionBroker.hpp"
 #include "catai/Comfort.hpp"
 #include <memory>
@@ -162,7 +163,16 @@ int run_session(SessionState& session, InferenceBackend& client,
             continue;
         }
         if(input=="/exit")break;
-        if(input=="/help"){std::cout<<"/help /strategy on|off|status|learn /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|behavior|run|status|reset|cancel] /exit\n";continue;}
+        if(input=="/todo"||input.starts_with("/todo ")){
+            try {
+                std::ostringstream task_output;
+                auto task_prompt=catai::todo::command(catai::todo::Store{},input,task_output);
+                std::cout<<catai::safe_text(task_output.str());
+                if(!task_prompt.empty()){prompt=std::move(task_prompt);(void)run_request();}
+            }catch(const std::exception& e){std::cerr<<paint("[CatAI: ERROR] "+std::string(e.what()),Tone::Red)<<'\n';}
+            continue;
+        }
+        if(input=="/help"){std::cout<<"/help /todo [help|list|add|edit|status|plan|ask] /strategy on|off|status|learn /adaptive context on|off|status /context preview TEXT /adaptive reasoning on|off|status /classify [TEXT] /paste /status /thermal /comfort cool|balanced|performance /power /reasoning direct|balanced|deep|research /budget N /context N /report [save] /thermal history /interval N /cooldown N /adaptive on|off /stagnation on|off /rate N /thinking on|off /color on|off /clear /models /unload /security /sandbox [status|verify|resources|lock] /permissions /audit [save] /memory [on|off|clear] /history /session new|save NAME|load NAME /repo [open PATH|sandbox probe|close|read PATH [FIRST LAST]|index|tree|status|find QUERY|search QUERY|context [clear]|clear] /patch [snapshot PATH|propose PATH|validate|diff|apply|reject] /compile /test /verify [status] /diagnostics [clear] /repair [benchmark|behavior|run|status|reset|cancel] /exit\n";continue;}
         if(input=="/security"||input=="/sandbox"){std::cout<<catai::SecurityBoundary{}.status()<<'\n';continue;}
         if(input=="/permissions"){std::cout<<"Model capabilities: all denied. Operator-only fixed sandbox diagnostics available.\n";continue;}
         if(input=="/sandbox lock"){fifo_reset();repair.reset();patch.reset();verification_status="none";verification_path.clear();diagnostics.clear();broker.lock();std::cout<<"Diagnostics locked; model tools remain denied.\n";continue;}
